@@ -41,10 +41,10 @@
     return out;
   });
 
-  const WAYS: { icon: string; title: Key; text: Key; page: Page }[] = [
-    { icon: "archive", title: "goBackup", text: "goBackupText", page: "backup" },
+  const WAYS: { icon: string; title: Key; text: Key; page: Page; iso?: boolean }[] = [
+    { icon: "disc", title: "goBackup", text: "goBackupText", page: "backup", iso: true },
     { icon: "disk", title: "goMove", text: "goMoveText", page: "restore" },
-    { icon: "disc", title: "goClean", text: "goCleanText", page: "clean" },
+    { icon: "sparkle", title: "goClean", text: "goCleanText", page: "clean" },
     { icon: "wrench", title: "goRepair", text: "goRepairText", page: "repair" },
   ];
   const PAST_ICON: Record<Past["job"], string> = { backup: "archive", clean: "disc", deploy: "disk", usb: "usb", peek: "eye", care: "wrench", tidy: "eraser" };
@@ -102,7 +102,7 @@
 
 <section class="ways" aria-label={tr("homeShortcuts")}>
   {#each WAYS as w (w.page)}
-    <button class="way" onclick={() => store.go(w.page)}>
+    <button class="way" onclick={() => (w.iso && store.app?.canDisc && store.setBackup({ make: "disc" }), store.go(w.page))}>
       <span class="wico"><Icon name={w.icon} size={20} hued /></span>
       <b>{tr(w.title)}</b>
       <small>{tr(w.text)}</small>

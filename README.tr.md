@@ -2,7 +2,7 @@
 
 # WinMint
 
-**Windows'unuz hep ilk günkü gibi: siz çalışırken yedek, onu geri kuran bir disk ve soruları önceden yanıtlanmış temiz kurulum.**
+**Bilgisayarınızın şu anki hâlini kurulabilir bir Windows ISO'suna çevirir: Office, programlarınız ve ayarlarınız içinde gelir.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
@@ -15,26 +15,39 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/winmint-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/winmint-light.webp">
-  <img src="docs/images/winmint-dark.webp" alt="Genel bakış: bilgisayar, son yedek ve yapılabilecekler" width="860">
+  <img src="docs/images/winmint-dark.webp" alt="Kendi hazır Windows ISO’nuzu yapma sayfası: dört adım ve düğme" width="860">
 </picture>
 
 </div>
 
-WinMint, çalışan Windows'u programları, ayarları ve dosyalarıyla saklar, istediğiniz diske kurar, temiz kurulum diski
-hazırlar ve Windows'un bakımını yapar. Her şey kendi bilgisayarınızda olur, hiçbir yere yüklenmez.
+Format attınız, Windows'u kurdunuz. Sıra Office'te, WinRAR'da, tarayıcıda, sürücülerde, ayarlarda: yarım gün gitti. WinMint
+ile bilgisayarı **bir kez** hazırlarsınız. WinMint o Windows'u, tam o anki hâliyle, tek bir `.iso` dosyasına çevirir; nereye
+kurarsanız kurun Windows bıraktığınız gibi açılır.
+
+## Kendi Windows ISO'nuz, dört adımda
+
+1. **Bilgisayarınızı istediğiniz gibi hazırlayın:** programlar, güncellemeler, ayarlar.
+2. WinMint'te **Kendi ISO'nuzu Yapın**'ı seçip **ISO'yu Yap**'a basın. Bu sırada çalışmaya devam edebilirsiniz.
+3. **ISO'yu [Ventoy](https://www.ventoy.net)'lu belleğinize**, öbürlerinin yanına kopyalayın ya da WinMint ile USB belleğe
+   yazdırın.
+4. **Bilgisayarı bellekten başlatıp diski seçin** (o diskin içi silinir). Ürün anahtarı sayfası yok, hesap açma yok, tek tek program kurma yok.
+
+ISO'nun içinde hesaplarınız, şifreleriniz ve dosyalarınız da vardır: kendi bilgisayarlarınız içindir, başkasına vermeyin.
+Her şey kendi bilgisayarınızda olur, hiçbir yere yüklenmez.
 
 > Bu sayfadaki görüntülerde uydurma bir bilgisayar var. Arayüz Türkçe ve İngilizcedir.
 
-> **Gerçekten denendi.** Tam bir Windows 11, Defender açıkken ve çalışırken yedeklendi, boş bir diske kuruldu ve açıldı. Kendi
-> başına açılan disk, nokta ekleme, USB'ye yazma ve iş yarıdayken elektriğin kesilmesi de sanal makinelerde denendi. Siz de kendi
-> yedeğinizi ihtiyaç duymadan önce bir kez deneyin ve hiçbir şeyin tek kopyasını ona bırakmayın.
+> **Gerçekten denendi.** Tam bir Windows 11, Defender açıkken ve çalışırken ISO'ya çevrildi, WinMint'in yazdığı USB bellekten boş
+> bir diske kuruldu ve açıldı. Nokta ekleme ve iş yarıdayken elektriğin kesilmesi de sanal makinelerde denendi. Ventoy ISO'ları
+> kendi yöntemiyle başlatır ve henüz denenmedi: ISO oradan açılmazsa **USB'ye Yaz**'ı kullanın. Siz de ISO'nuzu ihtiyaç duymadan
+> önce bir kez deneyin ve hiçbir şeyin tek kopyasını ona bırakmayın.
 
 ## Öne çıkanlar
 
 - **Siz çalışırken yedek.** Diskin anlık kopyası alınır; hiçbir şeyi kapatmanız, yeniden başlatmanız gerekmez. Sonuç tek bir
   sıradan `.wim` dosyasıdır. Sonraki noktalar aynı dosyaya eklenir, yalnızca değişenler yer kaplar.
-- **Kendi başına açılan disk.** Bilgisayarınızın kendi kurtarma ortamından, içinde küçük bir kurulum ekranı olan tek bir
-  `.iso`. Boş bir bilgisayarı başlatır (UEFI ya da eski BIOS) ve yedeği diskine kurar. Microsoft'un ISO'su gerekmez.
+- **Kendi başına açılan ISO.** Bilgisayarınızın kendi kurtarma ortamından yapılır, içinde küçük bir kurulum ekranı vardır. Boş
+  bir bilgisayarı başlatır (UEFI ya da eski BIOS) ve Windows'unuzu diskine kurar. Microsoft'un ISO'su gerekmez.
 - **Yeni diske ya da başka bilgisayara.** Bölümler, önyükleme dosyaları, kurtarma ortamı ve kayıt defterinde eski donanıma
   ait kalanlar halledilir. Sürücü eklenebilir.
 - **İçine bakın.** Yedeği klasör gibi açın, içinden tek tek dosya alın.
@@ -70,7 +83,7 @@ klasörüne gider, Başlat menüsüne ve masaüstüne kısayol koyar, Ayarlar > 
 
 - Yedek, hesaplarıyla birlikte bütün bir Windows'tur. Başkasının ulaşamayacağı bir yerde saklayın. Başkasına Windows vermek için
   yedek yerine **Temiz Kurulum**'u kullanın: kendi Windows'unuzun kopyası, kişisel veriler çıkarılsa bile hesabınızı taşır.
-- Yedeği, gerekmeden önce deneyin: diski yazın, boştaki bir bilgisayarı ya da sanal makineyi onunla başlatın, çalıştığını görün.
+- Yedeği, gerekmeden önce deneyin: ISO'yu yapın, boştaki bir bilgisayarı ya da sanal makineyi onunla başlatın, çalıştığını görün.
 - Windows lisansı bilgisayara aittir. WinMint Windows'u taşır, etkinleştirmez.
 - Ayarlar `%APPDATA%\WinMint` klasöründedir. Yardımcı, geri alınacakların listesini `%ProgramData%\WinMint` içinde tutar.
 

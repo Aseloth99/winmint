@@ -701,7 +701,7 @@ pub fn steps(a: &Ask, tool: Tool) -> Vec<Step<State>> {
         all.push(step(t("Yedek denetleniyor", "Checking the backup"), 18.0, |s: &mut State, r| check(&s.work, r)));
     }
     if a.make == Make::Disc {
-        all.push(step(t("Açılır disk yazılıyor", "Writing the disc"), 25.0, move |s: &mut State, r| disc(&s.ask, &mut s.work, tool, r)));
+        all.push(step(t("ISO yazılıyor", "Writing the ISO"), 25.0, move |s: &mut State, r| disc(&s.ask, &mut s.work, tool, r)));
     }
     all.push(step(t("Toparlanıyor", "Tidying up"), 1.0, |s: &mut State, r| close(&s.ask, &mut s.work, r)));
     all

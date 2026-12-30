@@ -58,7 +58,7 @@ impl Request {
         match self {
             Request::Backup(a) => match a.make {
                 backup::Make::Image => t("Yedek alma", "Backup").into(),
-                backup::Make::Disc => t("Açılır yedek diski", "Backup disc").into(),
+                backup::Make::Disc => t("Hazır Windows ISO'su", "Ready-Made Windows ISO").into(),
             },
             Request::Clean(_) => t("Temiz kurulum ISO'su", "Clean install ISO").into(),
             Request::Deploy(_) => t("Yedeği diske kurma", "Putting the backup on a disk").into(),

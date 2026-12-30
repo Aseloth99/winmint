@@ -88,6 +88,11 @@
           </button>
         {/each}
       </div>
+      {#if p.make === "disc"}
+        <ol class="how">
+          {#each ["isoHow1", "isoHow2", "isoHow3", "isoHow4"] as const as k, n (k)}<li><span>{n + 1}</span>{tr(k)}</li>{/each}
+        </ol>
+      {/if}
       <div class="grid">
         <span class="lbl">{tr("folder")}</span>
         <PathField path={p.folder} label={tr("folder")} onpick={pick} />
@@ -143,12 +148,38 @@
       {/if}
     </dl>
     {#if missing}<p class="note tone-bad"><Icon name="warning" size={14} />{tr(missing)}</p>{:else if tight}<p class="note tone-warn"><Icon name="warning" size={14} />{tr("tight")}</p>{/if}
-    <button class="btn primary big" disabled={!!missing || store.running} onclick={go}><Icon name="archive" size={17} />{tr("backupGo")}</button>
+    <button class="btn primary big" disabled={!!missing || store.running} onclick={go}><Icon name={p.make === "disc" ? "disc" : "archive"} size={17} />{tr(p.make === "disc" ? "isoGo" : "backupGo")}</button>
     <p class="hint center">{tr("adminHint")} {tr("sleepHint")}</p>
   </aside>
 </div>
 
 <style>
+  /* what to do with the ISO, for those who meet the idea for the first time */
+  .how {
+    list-style: none;
+    padding: 4px 2px;
+    display: grid;
+    gap: 7px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .how li {
+    display: flex;
+    gap: 10px;
+  }
+  .how span {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-text);
+    box-shadow: var(--raised-sm);
+  }
   .makes {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

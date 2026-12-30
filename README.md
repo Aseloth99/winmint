@@ -2,7 +2,7 @@
 
 # WinMint
 
-**Your Windows, always as fresh as on its first day: a backup while you work, a disc that puts it back, and a clean install with the questions already answered.**
+**Turns your computer, as it is right now, into a Windows ISO you can install: Office, your programs and your settings are already in it.**
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
@@ -15,26 +15,39 @@ English | [Türkçe](README.tr.md)
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/winmint-dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/winmint-light.webp">
-  <img src="docs/images/winmint-dark.webp" alt="The overview: the computer, the last backup and what to do next" width="860">
+  <img src="docs/images/winmint-dark.webp" alt="Making your own ready-made Windows ISO: the four steps and the button" width="860">
 </picture>
 
 </div>
 
-WinMint saves a running Windows with its programs, settings and files, puts it onto any disk, prepares clean install
-media and keeps Windows in order. Everything happens on your own computer; nothing is uploaded.
+You wipe the computer and install Windows. Then come Office, WinRAR, the browser, the drivers, the settings: half a day is
+gone. With WinMint you set the computer up **once**. It turns that Windows, exactly as it is at that moment, into a single
+`.iso`, and wherever you install it, Windows opens the way you left it.
+
+## Your own Windows ISO, in four steps
+
+1. **Set your computer up** the way you like it: programs, updates, settings.
+2. In WinMint choose **Make Your Own ISO** and press **Make the ISO**. You can go on working meanwhile.
+3. **Copy the ISO onto your [Ventoy](https://www.ventoy.net) drive**, next to the others, or let WinMint write it to a USB
+   drive or burn it to a disc.
+4. **Start the computer from the drive and choose the disk** (what is on that disk is erased). No product key page, no account page, no programs to install.
+
+The ISO holds your accounts, passwords and files as well: it is for your own computers, not for giving away. Everything
+happens on your own computer; nothing is uploaded.
 
 > The pictures on this page show a made-up computer; the interface is available in Turkish and English.
 
-> **Tried for real.** A complete Windows 11 was backed up while it ran, with Defender on, put onto an empty disk and started; the
-> disc that starts by itself, adding points, writing USB drives and a power cut in the middle of a job were tested in virtual
-> machines as well. Try your own backup before you need it, and do not let it be the only copy of anything.
+> **Tried for real.** A complete Windows 11 was turned into an ISO while it ran, with Defender on, put onto an empty disk from a
+> USB drive written by WinMint, and started. Adding points and a power cut in the middle of a job were tested in virtual machines
+> as well. Ventoy starts ISOs in its own way and has not been tried yet: if the ISO does not start from there, use **Write to
+> USB**. Try your own ISO before you need it, and do not let it be the only copy of anything.
 
 ## Highlights
 
 - **A backup while you work.** WinMint takes a snapshot of the disk, so nothing has to be closed and nothing restarts.
   The result is one ordinary `.wim` file. Later points in time go into the same file, and only what is new takes room.
-- **A disc that starts by itself.** One `.iso` out of the computer's own recovery environment, with a small installer in
-  it. It starts an empty computer (UEFI or the old BIOS) and puts the backup on its disk. No Microsoft ISO is needed.
+- **An ISO that starts by itself.** Made out of the computer's own recovery environment, with a small installer in it. It
+  starts an empty computer (UEFI or the old BIOS) and puts your Windows on its disk. No Microsoft ISO is needed.
 - **Onto a new disk, or into another computer.** The partitions, the boot files, the recovery environment and the parts of
   the registry that belonged to the old hardware are taken care of. Drivers can be added.
 - **Look inside.** Open a backup like a folder and copy single files out of it.
@@ -73,7 +86,7 @@ app.
 - A backup holds a whole Windows with its accounts. Keep it where nobody else can get at it. To give Windows to somebody
   else, use **Clean Install** instead of a backup: a copy of your own Windows carries your account even when the personal
   things are left out.
-- Test a backup before you need it: write the disc, start a spare computer or a virtual machine from it, and see it work.
+- Test a backup before you need it: make the ISO, start a spare computer or a virtual machine from it, and see it work.
 - A Windows licence belongs to a computer. WinMint moves Windows, it does not activate it.
 - Settings are in `%APPDATA%\WinMint`. The helper keeps its list of things to take back in `%ProgramData%\WinMint`.
 

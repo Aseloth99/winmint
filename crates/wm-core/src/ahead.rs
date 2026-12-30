@@ -244,32 +244,32 @@ mod tests {
             (0..n).for_each(|i| std::fs::write(d.join(f).join(i.to_string()), "").unwrap());
         }
         let a = Ahead::start(PathBuf::from(format!("{}\\", d.display())), Arc::default(), false).again();
-        // waits until nothing is opened any more
-        let still = || {
-            let mut before = usize::MAX;
-            while before != a.so_far().1 {
-                before = a.so_far().1;
-                std::thread::sleep(Duration::from_millis(300));
+        // gets as far as `want` however busy the computer is, and stays there
+        let near = |want: usize| {
+            let t = std::time::Instant::now();
+            while a.so_far().1 < want && t.elapsed().as_secs() < 30 {
+                std::thread::sleep(Duration::from_millis(20));
             }
-            before
+            std::thread::sleep(Duration::from_millis(400));
+            let n = a.so_far().1;
+            assert!((want..=want + HANDFUL).contains(&n), "{n}, not {want}");
         };
-        let near = |n: usize, want: usize| assert!((want..=want + HANDFUL).contains(&n), "{n}, not {want}");
-        near(still(), IN_FRONT);
+        near(IN_FRONT);
         for i in 0..500 {
             a.packs(&format!(r"\a\{i}"));
         }
-        near(still(), IN_FRONT + 499);
+        near(IN_FRONT + 499);
         // into another folder, whatever was not asked about before it
         a.packs(r"\b\0");
-        near(still(), 2000 + IN_FRONT);
+        near(2000 + IN_FRONT);
         // (a folder that is not on the list does not count)
         for i in 0..900 {
             a.packs(&format!(r"\nowhere\{i}"));
         }
-        near(still(), 2000 + IN_FRONT);
+        near(2000 + IN_FRONT);
         a.packs(r"\c\0");
         // (what lies behind the packing by now is not opened any more: 500 files)
-        near(still(), 3600);
+        near(3600);
         drop(a);
         std::fs::remove_dir_all(&d).unwrap();
     }
