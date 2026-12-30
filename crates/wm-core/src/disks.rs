@@ -56,6 +56,9 @@ pub struct Disk {
     pub bus: &'static str,
     pub size: u64,
     pub parts: Vec<Part>,
+    /// Nothing at all is on it: its first megabytes were read (administrators only) and are zeros. Without partitions
+    /// Windows knows, but not blank, it may well be full of another system's files.
+    pub blank: bool,
     /// The Windows that runs now is on it: never to be erased from here.
     pub ours: bool,
     /// Says that it is still the same disk.
@@ -159,6 +162,28 @@ fn text_at(b: &[u8], at: u32) -> String {
     String::from_utf8_lossy(&b[at..end]).trim().to_string()
 }
 
+/// The part of a disk's mark that stays when it is partitioned anew.
+pub fn make_of(mark: &str) -> &str {
+    mark.rsplit_once('|').map_or(mark, |m| m.0)
+}
+
+/// Does this letter lie on that disk?
+pub fn letter_on(letter: char, make: &str) -> bool {
+    place(&format!("{letter}:")).is_some_and(|(n, _)| list().iter().any(|d| d.number == n && make_of(&d.mark) == make))
+}
+
+/// Are the first megabytes zeros? (Whoever may not read them says no.)
+fn blank(number: u32) -> bool {
+    use std::io::Read;
+    let mut b = vec![0u8; 4 << 20];
+    std::fs::File::open(format!(r"\\.\PhysicalDrive{number}")).and_then(|mut f| f.read_exact(&mut b)).is_ok() && untouched(&b)
+}
+
+/// Windows signs every disk it meets, a brand new one too: four bytes at 440 that say nothing about what is on it.
+fn untouched(start: &[u8]) -> bool {
+    start.iter().enumerate().all(|(i, &x)| x == 0 || (440..444).contains(&i))
+}
+
 /// Where a drive letter lies: (disk, partition).
 fn place(letter: &str) -> Option<(u32, u32)> {
     let a = Device::open(&format!(r"\\.\{letter}"))?.ask(IOCTL_STORAGE_GET_DEVICE_NUMBER, None)?;
@@ -249,10 +274,10 @@ fn ours() -> Option<Vec<u32>> {
         _ if machine::from_a_disc() => return Some(Vec::new()),
         _ => return None,
     };
-    if !machine::from_a_disc()
-        && let Some(p) = machine::reg_text(r"SYSTEM\Setup", "SystemPartition").filter(|p| p.starts_with(r"\Device\"))
-        && let Home::On(l) = under(&format!(r"\\?\GLOBALROOT{p}"), 0)
-    {
+    if !machine::from_a_disc() {
+        // (where it starts from can be another disk; nobody knows where: then every disk could be the one)
+        let p = machine::reg_text(r"SYSTEM\Setup", "SystemPartition").filter(|p| p.starts_with(r"\Device\"))?;
+        let Home::On(l) = under(&format!(r"\\?\GLOBALROOT{p}"), 0) else { return None };
         all.extend(l);
     }
     Some(all)
@@ -372,7 +397,8 @@ fn one(number: u32, drives: &[(Drive, (u32, u32))], ours: Option<&[u32]>) -> Opt
     // (two alike without a number of their own differ by what is on them)
     let sum = ring::digest::digest(&ring::digest::SHA256, table.as_bytes());
     let mark = format!("{model}|{serial}|{size}|{}", sum.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
-    Some(Disk { number, model: if model.is_empty() { format!("Disk {number}") } else { model }, bus, size, parts, ours: ours.is_none_or(|l| l.contains(&number)), mark, signature })
+    let blank = parts.is_empty() && blank(number);
+    Some(Disk { blank, number, model: if model.is_empty() { format!("Disk {number}") } else { model }, bus, size, parts, ours: ours.is_none_or(|l| l.contains(&number)), mark, signature })
 }
 
 pub fn list() -> Vec<Disk> {
@@ -402,6 +428,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_disk_is_blank_with_windows_signature_and_nothing_else() {
+        let mut b = vec![0u8; 4096];
+        assert!(untouched(&b));
+        b[440..444].copy_from_slice(&[0, 19, 23, 19]);
+        assert!(untouched(&b));
+        for at in [0, 439, 444, 446, 510, 1024, 4095] {
+            let mut c = b.clone();
+            c[at] = 1;
+            assert!(!untouched(&c), "{at}");
+        }
+    }
+
+    #[test]
     fn a_disc_drive_is_not_the_first_disk() {
         assert_eq!(on_disk(&STORAGE_DEVICE_NUMBER { DeviceType: 7, DeviceNumber: 0, PartitionNumber: 3 }), Some((0, 3)));
         assert_eq!(on_disk(&STORAGE_DEVICE_NUMBER { DeviceType: 2, DeviceNumber: 0, PartitionNumber: u32::MAX }), None);
@@ -409,7 +448,7 @@ mod tests {
 
     #[test]
     fn twins_are_told_apart() {
-        let d = |number, model: &str, size| Disk { number, model: model.into(), bus: "NVMe", size, parts: vec![], ours: false, mark: format!("{model}|{number}|{size}"), signature: None };
+        let d = |number, model: &str, size| Disk { number, model: model.into(), bus: "NVMe", size, parts: vec![], blank: false, ours: false, mark: format!("{model}|{number}|{size}"), signature: None };
         let mut all = vec![d(0, "A", 10), d(1, "A", 10), d(2, "A", 20), d(3, "B", 10)];
         tell_apart(&mut all);
         assert_eq!(all.iter().map(|d| d.model.as_str()).collect::<Vec<_>>(), ["A (Disk 0)", "A (Disk 1)", "A", "B"]);
@@ -458,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_disk_is_refused_when_in_doubt() {
-        let d = |ours, kind| Disk { number: 2, model: "A".into(), bus: "", size: 1, parts: vec![Part { number: 1, kind, size: 1, drive: None, id: GUID::zeroed(), start: 0 }], ours, mark: String::new(), signature: None };
+        let d = |ours, kind| Disk { number: 2, model: "A".into(), bus: "", size: 1, parts: vec![Part { number: 1, kind, size: 1, drive: None, id: GUID::zeroed(), start: 0 }], blank: false, ours, mark: String::new(), signature: None };
         let no = |d: &Disk, kept: &[Home]| refusal(d, kept, "disk_image");
         assert_eq!(no(&d(false, Kind::Data), &[Home::On(vec![1]), Home::Elsewhere]), None);
         assert!(no(&d(true, Kind::Data), &[]).unwrap().is("disk_ours"));

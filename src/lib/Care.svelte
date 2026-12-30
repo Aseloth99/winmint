@@ -67,6 +67,7 @@
       {/each}
     </div>
   </div>
+  {#if at !== pc.system}<p class="hint">{tr("careOtherHint")}</p>{/if}
 {/if}
 {#each CARE[page] as g (g.title)}
   <section>

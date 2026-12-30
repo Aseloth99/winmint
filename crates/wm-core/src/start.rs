@@ -14,6 +14,9 @@ use crate::wim::{Quiet, Wim};
 pub const TOOL: &str = "WinMintKur.exe";
 /// Beside it: "tr" or "en".
 pub const LANGUAGE: &str = "WinMintKur.dil";
+/// And the word its own disc has too (`ID_ON_DISC`).
+pub const ID: &str = "WinMintKur.kimlik";
+pub const ID_ON_DISC: &str = r"WinMint\kimlik";
 /// Where the backup lies on the disc.
 pub const IMAGE_ON_DISC: &str = r"WinMint\yedek.wim";
 
@@ -84,8 +87,22 @@ fn launch() -> String {
     format!("[LaunchApps]\r\n%SYSTEMROOT%\\System32\\{TOOL}\r\n")
 }
 
+/// A word no other disc has.
+pub fn new_id() -> Res<String> {
+    let mut b = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| Fail::key("work_dir"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Is this the root of the disc the system that runs now was started from?
+pub fn is_our_disc(root: &Path) -> bool {
+    let read = |p: PathBuf| std::fs::read_to_string(p).ok().filter(|s| s.len() == 32);
+    let mine = read(crate::tools::system(ID));
+    mine.is_some() && mine == read(root.join(ID_ON_DISC))
+}
+
 /// The started system: `from` (a Winre.wim, or an install disc's boot.wim) with the installer in it, as `to`.
-pub fn system(from: &Path, tool: &Path, to: &Path, work: &Path, run: &Run) -> Res<()> {
+pub fn system(from: &Path, tool: &Path, id: &str, to: &Path, work: &Path, run: &Run) -> Res<()> {
     copy(from, to)?;
     let temp = work.join("temp");
     let mount = work.join("pe");
@@ -100,6 +117,7 @@ pub fn system(from: &Path, tool: &Path, to: &Path, work: &Path, run: &Run) -> Re
     let system = mount.join(r"Windows\System32");
     copy(tool, &system.join(TOOL))?;
     std::fs::write(system.join(LANGUAGE), t("tr", "en")).map_err(io("disk_write"))?;
+    std::fs::write(system.join(ID), id).map_err(io("disk_write"))?;
     std::fs::write(system.join("winpeshl.ini"), launch()).map_err(io("disk_write"))?;
     // (that file is read by winpeshl; a maker's own environment may start with something else)
     let h = Hive::load(&system.join(r"config\SYSTEM"), &run.undo)?;

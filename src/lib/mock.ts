@@ -84,14 +84,14 @@ export function createMock(search: string): Backend {
       ? []
       : usb
         ? [
-            { number: 3, model: "SanDisk Ultra USB 3.0", bus: "USB", size: 57.3 * GB, mark: "u3", ours: false, why: null, parts: [{ number: 1, kind: "data", size: 57.3 * GB, drive: { letter: "E:", label: say("FOTOĞRAF", "PHOTOS"), format: "exFAT", removable: true, free: 31 * GB, size: 57.3 * GB, windows: false } }] },
-            { number: 4, model: "Kingston DataTraveler", bus: "USB", size: 14.4 * GB, mark: "u4", ours: false, why: say("Bu bellek küçük: en az 24 GB gerekiyor.", "This drive is too small: at least 24 GB needed."), parts: [] },
+            { number: 3, model: "SanDisk Ultra USB 3.0", bus: "USB", size: 57.3 * GB, mark: "u3", blank: false, ours: false, why: null, parts: [{ number: 1, kind: "data", size: 57.3 * GB, drive: { letter: "E:", label: say("FOTOĞRAF", "PHOTOS"), format: "exFAT", removable: true, free: 31 * GB, size: 57.3 * GB, windows: false } }] },
+            { number: 4, model: "Kingston DataTraveler", bus: "USB", size: 14.4 * GB, mark: "u4", blank: false, ours: false, why: say("Bu bellek küçük: en az 24 GB gerekiyor.", "This drive is too small: at least 24 GB needed."), parts: [] },
           ]
         : [
-            { number: 2, model: "Samsung SSD 990 PRO 1TB", bus: "NVMe", size: 931 * GB, mark: "n2", ours: false, why: null, parts: [] },
-            { number: 1, model: "WDC WD20EZBX", bus: "SATA", size: 1863 * GB, mark: "s1", ours: false, why: say("Yedek bu diskin içinde duruyor.", "The backup lies on this very disk."), parts: [{ number: 1, kind: "data", size: 1863 * GB, drive: { letter: "D:", label: say("Arşiv", "Archive"), format: "NTFS", removable: false, free: 1104 * GB, size: 1863 * GB, windows: false } }] },
+            { number: 2, model: "Samsung SSD 990 PRO 1TB", bus: "NVMe", size: 931 * GB, mark: "n2", blank: false, ours: false, why: null, parts: [] },
+            { number: 1, model: "WDC WD20EZBX", bus: "SATA", size: 1863 * GB, mark: "s1", blank: false, ours: false, why: say("Yedek bu diskin içinde duruyor.", "The backup lies on this very disk."), parts: [{ number: 1, kind: "data", size: 1863 * GB, drive: { letter: "D:", label: say("Arşiv", "Archive"), format: "NTFS", removable: false, free: 1104 * GB, size: 1863 * GB, windows: false } }] },
             {
-              number: 0, model: "Micron 2450 512GB", bus: "NVMe", size: 476 * GB, mark: "n0", ours: true, why: say("Windows bu diskten çalışıyor.", "Windows runs from this disk."),
+              number: 0, model: "Micron 2450 512GB", bus: "NVMe", size: 476 * GB, mark: "n0", blank: false, ours: true, why: say("Windows bu diskten çalışıyor.", "Windows runs from this disk."),
               parts: [
                 { number: 1, kind: "boot", size: 0.1 * GB, drive: null },
                 { number: 3, kind: "data", size: 475 * GB, drive: { letter: "C:", label: "Windows", format: "NTFS", removable: false, free: 212 * GB, size: 475 * GB, windows: true } },
@@ -120,7 +120,7 @@ export function createMock(search: string): Backend {
     done: { ...base, steps: steps(5), percent: 100, running: false, how: "done", ms: 1_340_000, path: "D:\\Yedekler\\Zeytin-14.wim", text: say("Zeytin-14.wim hazır: 64,2 GB. Sağlam olduğu geri okunarak denetlendi.", "Zeytin-14.wim is ready: 64.2 GB. It was read back and is sound.") },
     warned: { ...base, job: "care", title: say("Sistem dosyaları", "System files"), steps: steps(5).map((s, i) => (i === 3 ? { ...s, state: "warned", note: say("3 bozuk dosya onarıldı.", "3 damaged files were repaired.") } : s)), percent: 100, running: false, how: "warned", ms: 910_000, text: say("Windows'ta bozuk dosyalar vardı, hepsi onarıldı.", "Windows had damaged files; all were repaired.") },
     failed: { ...base, steps: steps(2, "failed"), percent: 61, running: false, how: "failed", ms: 700_000, text: say("Yedek diske yazılamadı: D: diskinde yer kalmadı. Yarım kalan dosya silindi.", "The backup could not be written: drive D: is full. The unfinished file was removed.") },
-    peek: { ...base, job: "peek", title: say("Yedeğin içine bakma", "Looking into a backup"), steps: [{ name: say("Yedeği açma", "Opening the backup"), state: "done", note: "" }, { name: say("Yedek açık", "The backup is open"), state: "running", note: "C:\\WinMint_Work\\yedek" }], percent: 100, ready: "C:\\WinMint_Work\\yedek", ms: 42_000 },
+    peek: { ...base, job: "peek", title: say("Yedeğin içine bakma", "Looking into a backup"), steps: [{ name: say("Yedeği açma", "Opening the backup"), state: "done", note: "" }, { name: say("Yedek açık", "The backup is open"), state: "running", note: say("İstediğiniz dosyayı kopyalayıp başka bir yere yapıştırın. Bu klasörde kaydettikleriniz yedeğe geçmez, kapatınca silinir.", "Copy the files you want to another place. Whatever you save in this folder does not go into the backup and is deleted when you close it.") }], percent: 100, ready: "C:\\WinMint_Work\\yedek", ms: 42_000 },
   };
   let job: JobView | null = JOBS[scene] ?? null;
   let ticking: ReturnType<typeof setInterval> | null = null;

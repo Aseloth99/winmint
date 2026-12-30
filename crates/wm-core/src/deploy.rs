@@ -182,17 +182,18 @@ fn erase(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
     let recovery = w.point()?.recovery > 0;
     let file = w.dir.join("disk.txt");
     std::fs::write(&file, script(a.disk.number, w.uefi, recovery, l)).map_err(io("work_dir"))?;
+    // (they are free now; on this disk they are ours whenever the job ends, or is cut off)
+    let on = disks::make_of(&a.disk.mark);
+    for letter in [Some(l.boot), recovery.then_some(l.recovery)].into_iter().flatten() {
+        run.undo.later(Undo::Letter { letter, disk: on.into() })?;
+    }
     run.if_cut(t("Diskteki kurulum yarım kaldı ve başlamaz; yeniden kurun.", "The installation on the disk is unfinished and does not start; install it again."));
     let code = diskpart(run, a.disk.number, &file, &|| the_disk(disks::list(), &a.disk, &kept(a), "disk_image").map(|_| ()))?;
     if code != 0 {
         return Err(Fail::code("disk_prepare", code));
     }
     w.letters = Some(l);
-    for c in [Some(l.boot), recovery.then_some(l.recovery)].into_iter().flatten() {
-        let volume = machine::volume_of(&format!("{c}:\\")).ok_or(Fail::key("disk_prepare"))?;
-        run.undo.later(Undo::Letter { letter: c, volume })?;
-    }
-    if machine::volume_of(&format!("{}:\\", l.windows)).is_none() {
+    if [Some(l.boot), Some(l.windows), recovery.then_some(l.recovery)].into_iter().flatten().any(|c| machine::volume_of(&format!("{c}:\\")).is_none()) {
         return Err(Fail::key("disk_prepare"));
     }
     Ok(())
@@ -308,7 +309,7 @@ fn settle(root: &Path, disk: Option<&[u8]>, computer: Option<&str>, recovery: bo
     let config = root.join(r"Windows\System32\config");
     let h = Hive::load(&config.join("SYSTEM"), undo)?;
     // The letters of the old disks: left in, the new Windows could come up as D: and find nothing of its own.
-    h.clear_values("MountedDevices");
+    h.clear_values("MountedDevices")?;
     if let Some(id) = disk {
         h.binary("MountedDevices", r"\DosDevices\C:", id)?;
     }
@@ -316,14 +317,14 @@ fn settle(root: &Path, disk: Option<&[u8]>, computer: Option<&str>, recovery: bo
     for s in h.children(&format!(r"{set}\Services")) {
         let at = format!(r"{set}\Services\{s}");
         if h.dword_of(&at, "Start") == Some(0) && h.exists(&format!(r"{at}\StartOverride")) {
-            h.delete(&format!(r"{at}\StartOverride"));
+            h.delete(&format!(r"{at}\StartOverride"))?;
         }
     }
     for d in DISK_DRIVERS {
         let at = format!(r"{set}\Services\{d}");
         if h.dword_of(&at, "Start").is_some_and(|s| s != 0) {
             h.dword(&at, "Start", 0)?;
-            h.delete(&format!(r"{at}\StartOverride"));
+            h.delete(&format!(r"{at}\StartOverride"))?;
         }
     }
     if let Some(name) = computer {
@@ -374,7 +375,12 @@ fn place_id(all: &[Disk], disk: u32, letter: char) -> Option<Vec<u8>> {
     })
 }
 
+/// DISM starts parts of the Windows it changes. Where nothing can be lost (the small Windows of the disc) that is no
+/// trouble; here only a backup counts that nobody without administrator rights could have made or changed.
 fn drivers(a: &Ask, w: &Work, run: &Run) -> Res<()> {
+    if !machine::from_a_disc() && !safe::only_administrators_write(&a.image) {
+        return Err(Fail::key("drivers_from_disc"));
+    }
     for d in &a.drivers {
         tools::dism(run, &[&format!("/Image:{}", w.windows()?.display()), "/Add-Driver", &format!("/Driver:{}", d.display()), "/Recurse"])?;
     }
@@ -397,7 +403,11 @@ pub fn steps(a: &Ask, with_recovery: bool) -> Vec<Step<State>> {
         step(t("Ön kontrol", "First checks"), 1.0, |s: &mut State, r| look(&s.ask, &mut s.work, r)),
     ];
     if a.check {
-        all.push(step(t("Yedek denetleniyor", "Checking the backup"), 25.0, |s: &mut State, r| crate::backup::read_whole(&s.ask.image, r)));
+        all.push(step(t("Yedek denetleniyor", "Checking the backup"), 25.0, |s: &mut State, r| match crate::backup::read_whole(&s.ask.image, r)? {
+            true => Ok(()),
+            // (whoever chose the check must not lose a disk to a file nobody has read)
+            false => Err(Fail::key("not_checkable")),
+        }));
     }
     all.extend([
         step(t("Disk hazırlanıyor", "Preparing the disk"), 3.0, |s: &mut State, r| erase(&s.ask, &mut s.work, r)),
@@ -424,7 +434,7 @@ mod tests {
     const L: Letters = Letters { boot: 'S', windows: 'W', recovery: 'R' };
 
     fn disk(number: u32, ours: bool) -> Disk {
-        Disk { number, model: "X".into(), bus: "NVMe", size: 1, parts: vec![], ours, mark: format!("X|{number}|1"), signature: None }
+        Disk { number, model: "X".into(), bus: "NVMe", size: 1, parts: vec![], blank: false, ours, mark: format!("X|{number}|1"), signature: None }
     }
 
     #[test]

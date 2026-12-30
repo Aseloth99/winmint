@@ -351,6 +351,9 @@ fn write(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
         run.percent(share * done as f64 / all.max(1) as f64);
         !run.control.stopped()
     })?;
+    if a.check {
+        backup::onto_the_disk(&part)?;
+    }
     if a.check && backup::sum_of(&part, &|d| run.percent(share + (100.0 - share) * d), run)? != sum {
         return Err(Fail::key("copy_broken"));
     }

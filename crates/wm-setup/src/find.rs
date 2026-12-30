@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use wm_core::disks::{self, Home};
 use wm_core::points::{self, Point};
-use wm_core::start::IMAGE_ON_DISC;
+use wm_core::start::{self, IMAGE_ON_DISC};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Backup {
@@ -36,7 +36,8 @@ pub fn backups() -> Vec<Backup> {
     let roots = roots();
     for r in &roots {
         let f = r.join(IMAGE_ON_DISC);
-        if f.is_file() {
+        // (another drive with such a folder is a drive like any other)
+        if f.is_file() && start::is_our_disc(r) {
             of(&f, true, &mut all);
         }
     }

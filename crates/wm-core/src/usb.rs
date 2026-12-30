@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn only_drives_that_can_be_taken_along() {
-        let d = |bus, ours| Disk { number: 1, model: "x".into(), bus, size: 1, parts: vec![], ours, mark: "m".into(), signature: None };
+        let d = |bus, ours| Disk { number: 1, model: "x".into(), bus, size: 1, parts: vec![], blank: false, ours, mark: "m".into(), signature: None };
         assert!(fits(&d("USB", false)) && fits(&d("SD", false)));
         assert!(!fits(&d("NVMe", false)) && !fits(&d("USB", true)) && !fits(&d("", false)));
     }

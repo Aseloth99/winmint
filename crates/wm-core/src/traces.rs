@@ -25,6 +25,7 @@ fn of_a_user(id: &str) -> &'static [&'static str] {
             r"\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine", r"\AppData\Local\Microsoft\Windows\Notifications\*", r"\AppData\Local\CoreAIPlatform.00",
             r"\AppData\Local\Packages\Microsoft.WindowsNotepad_*\LocalState\TabState\*", r"\AppData\Local\Packages\Microsoft.WindowsNotepad_*\LocalState\WindowState\*",
             r"\AppData\Roaming\Microsoft\Office\Recent\*", r"\AppData\Roaming\Notepad++\backup\*", r"\AppData\Roaming\Notepad++\session.xml",
+            r"\.bash_history", r"\.python_history", r"\.node_repl_history", r"\.sqlite_history", r"\.psql_history", r"\.lesshst", r"\.viminfo", r"\_viminfo", r"\.wget-hsts",
         ],
         "networks" => &[r"\AppData\Roaming\Microsoft\Network\Connections\Pbk", r"\OpenVPN\config\*", r"\AppData\Roaming\OpenVPN Connect", r"\AppData\Local\NordVPN", r"\AppData\Local\ProtonVPN"],
         "browsers" => &[
@@ -38,7 +39,7 @@ fn of_a_user(id: &str) -> &'static [&'static str] {
             r"\AppData\Local\Microsoft\Credentials", r"\AppData\Roaming\Microsoft\Credentials", r"\AppData\Local\Microsoft\Vault", r"\AppData\Roaming\Microsoft\Vault",
             r"\AppData\Local\Microsoft\TokenBroker", r"\AppData\Local\Microsoft\Office\16.0\Licensing", r"\AppData\Local\Microsoft\OneAuth", r"\AppData\Local\Microsoft\IdentityCache",
             r"\AppData\Local\Packages\Microsoft.AAD.BrokerPlugin_*", r"\AppData\Local\Packages\Microsoft.AccountsControl_*", r"\.ssh", r"\.gnupg", r"\.aws", r"\.azure", r"\.kube",
-            r"\.docker", r"\.git-credentials", r"\.npmrc", r"\.pypirc", r"\AppData\Roaming\GitHub CLI", r"\AppData\Roaming\gnupg", r"\AppData\Local\1Password",
+            r"\.docker", r"\.git-credentials", r"\.gitconfig", r"\.netrc", r"\_netrc", r"\.config\gh", r"\.config\gcloud", r"\AppData\Roaming\gcloud", r"\.npmrc", r"\.pypirc", r"\AppData\Roaming\GitHub CLI", r"\AppData\Roaming\gnupg", r"\AppData\Local\1Password",
             r"\AppData\Roaming\Bitwarden", r"\AppData\Roaming\KeePass", r"\AppData\Local\KeePassXC", r"\AppData\Roaming\KeePassXC",
         ],
         "remote" => &[
@@ -58,7 +59,7 @@ fn of_a_user(id: &str) -> &'static [&'static str] {
         ],
         "files" => &[
             r"\Documents\*", r"\Pictures\*", r"\Videos\*", r"\Music\*", r"\Desktop\*", r"\Downloads\*", r"\OneDrive*", r"\Google Drive*", r"\Dropbox*", r"\iCloudDrive*",
-            r"\Saved Games\*", r"\Contacts\*", r"\AppData\Local\Microsoft\OneDrive\settings", r"\AppData\Local\Microsoft\OneDrive\logs", r"\AppData\Local\Microsoft\Office\UnsavedFiles\*",
+            r"\Saved Games\*", r"\Contacts\*", r"\Favorites\*", r"\3D Objects\*", r"\AppData\Local\Microsoft\OneDrive\settings", r"\AppData\Local\Microsoft\OneDrive\logs", r"\AppData\Local\Microsoft\Office\UnsavedFiles\*",
             r"\AppData\Local\Microsoft\Office\*\OfficeFileCache", r"\AppData\Roaming\Microsoft\Word\*", r"\AppData\Roaming\Microsoft\Excel\*", r"\AppData\Roaming\Microsoft\PowerPoint\*",
             r"\AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_*\LocalState\*",
         ],
@@ -103,8 +104,8 @@ fn of_the_computer(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// The people who have an account folder on that Windows. One nobody can look into counts too: better a rule too many
-/// than somebody's files in the image.
+/// The people's folders on that Windows, also one that belongs to nobody any more ("Ada.old"): better a rule too many than
+/// somebody's files in the image.
 pub fn people(root: &Path) -> Res<Vec<String>> {
     let users = root.join("Users");
     let l = match std::fs::read_dir(&users) {
@@ -116,13 +117,46 @@ pub fn people(root: &Path) -> Res<Vec<String>> {
         let e = e.map_err(|e| io("file_read")(e).with(users.display()))?;
         let name = e.file_name().to_string_lossy().into_owned();
         let folder = e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink());
-        let empty = users.join(&name).join("NTUSER.DAT").symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-        if folder && !empty && !["Default", "Public", "All Users", "Default User"].contains(&name.as_str()) {
+        if folder && !["Default", "Public", "All Users", "Default User"].contains(&name.as_str()) {
             all.push(name);
         }
     }
     all.sort();
     Ok(all)
+}
+
+/// Those of them who can sign in, for the page.
+pub fn accounts(root: &Path) -> Vec<String> {
+    let mut all = people(root).unwrap_or_default();
+    all.retain(|p| !root.join("Users").join(p).join("NTUSER.DAT").symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+    all
+}
+
+/// What people keep right under their own folder, beside Windows' own places in it: projects, a note. (Programs keep
+/// their settings there too, under names that begin with a dot, and a few put themselves there.) As paths in the image.
+pub fn loose(root: &Path, people: &[String]) -> Vec<String> {
+    const STAYS: &[&str] = &[
+        "appdata", "contacts", "desktop", "documents", "downloads", "favorites", "links", "music", "pictures", "saved games", "searches", "videos", "3d objects", "scoop", "miniconda3", "anaconda3", "miniforge3", "mambaforge",
+    ];
+    let mut all = Vec::new();
+    for p in people {
+        let at = format!(r"\Users\{p}");
+        let Ok(l) = std::fs::read_dir(root.join(&at[1..])) else {
+            // (nobody can look into it, so nobody can say what is in it)
+            all.push(at);
+            continue;
+        };
+        for e in l.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let low = name.to_lowercase();
+            let link = e.file_type().is_ok_and(|t| t.is_symlink());
+            if !link && !low.starts_with('.') && !low.starts_with("ntuser") && !STAYS.contains(&low.as_str()) {
+                all.push(format!(r"{at}\{name}"));
+            }
+        }
+    }
+    all.sort();
+    all
 }
 
 /// Folders right under C:\\ that are neither Windows' nor a program's: nothing leaves them out of a backup.
@@ -201,34 +235,34 @@ fn registry(kinds: &[String], people: &[String]) -> Vec<(Which, String)> {
 }
 
 fn clean(which: Which, h: &Hive, on: &dyn Fn(&str) -> bool) -> Res<()> {
-    let delete = |at: &str, keys: &[&str]| keys.iter().for_each(|k| h.delete(&format!(r"{at}\{k}")));
+    let delete = |at: &str, keys: &[&str]| keys.iter().try_for_each(|k| h.delete(&format!(r"{at}\{k}")));
     const SHELL: &str = r"Microsoft\Windows\Shell";
     match which {
         Which::System => {
             let set = h.control_set();
             for k in ["Devices", "Keys", "LocalServices"] {
-                h.clear(&format!(r"{set}\Services\BTHPORT\Parameters\{k}"));
+                h.clear(&format!(r"{set}\Services\BTHPORT\Parameters\{k}"))?;
             }
         }
         Which::Software => {
             if on("networks") {
                 for k in [r"Profiles", r"Signatures\Unmanaged", r"Signatures\Managed"] {
-                    h.clear(&format!(r"Microsoft\Windows NT\CurrentVersion\NetworkList\{k}"));
+                    h.clear(&format!(r"Microsoft\Windows NT\CurrentVersion\NetworkList\{k}"))?;
                 }
             }
             if on("passwords") {
                 const LOGON: &str = r"Microsoft\Windows NT\CurrentVersion\Winlogon";
-                h.delete_value(LOGON, "DefaultPassword");
+                h.delete_value(LOGON, "DefaultPassword")?;
                 if h.string_of(LOGON, "AutoAdminLogon").as_deref() == Some("1") {
                     h.string(LOGON, "AutoAdminLogon", "0")?;
                 }
             }
             if on("remote") {
                 for k in ["TeamViewer", r"WOW6432Node\TeamViewer"] {
-                    h.delete_value(k, "ClientID");
+                    h.delete_value(k, "ClientID")?;
                 }
                 for (k, values) in [(r"TightVNC\Server", &["Password", "PasswordViewOnly", "ControlPassword"][..]), (r"RealVNC\vncserver", &["Password"]), (r"TigerVNC\WinVNC4", &["Password"]), (r"ORL\WinVNC3\Default", &["Password"])] {
-                    values.iter().for_each(|v| h.delete_value(k, v));
+                    values.iter().try_for_each(|v| h.delete_value(k, v))?;
                 }
             }
         }
@@ -236,28 +270,28 @@ fn clean(which: Which, h: &Hive, on: &dyn Fn(&str) -> bool) -> Res<()> {
             if on("history") {
                 delete(r"Software\Microsoft\Windows\CurrentVersion\Explorer", &[
                     "RunMRU", "TypedPaths", "RecentDocs", "WordWheelQuery", r"ComDlg32\OpenSavePidlMRU", r"ComDlg32\LastVisitedPidlMRU", r"ComDlg32\CIDSizeMRU", "StreamMRU", "Map Network Drive MRU", "UserAssist", "FeatureUsage",
-                ]);
-                delete(r"Software\Microsoft\Windows\CurrentVersion", &[r"Search\RecentApps", r"Applets\Paint\Recent File List", r"Applets\Wordpad\Recent File List"]);
-                h.delete_value(r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit", "LastKey");
-                delete(&format!(r"Software\{SHELL}"), &["BagMRU", "Bags"]);
+                ])?;
+                delete(r"Software\Microsoft\Windows\CurrentVersion", &[r"Search\RecentApps", r"Applets\Paint\Recent File List", r"Applets\Wordpad\Recent File List"])?;
+                h.delete_value(r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit", "LastKey")?;
+                delete(&format!(r"Software\{SHELL}"), &["BagMRU", "Bags"])?;
                 for v in h.children(r"Software\Microsoft\Office") {
                     for app in ["Word", "Excel", "PowerPoint", "Access", "Publisher", "Visio"] {
-                        delete(&format!(r"Software\Microsoft\Office\{v}\{app}"), &["File MRU", "Place MRU", "User MRU", "Reading Locations"]);
+                        delete(&format!(r"Software\Microsoft\Office\{v}\{app}"), &["File MRU", "Place MRU", "User MRU", "Reading Locations"])?;
                     }
                 }
             }
             if on("passwords") {
                 for v in h.children(r"Software\Microsoft\Office") {
-                    h.delete(&format!(r"Software\Microsoft\Office\{v}\Common\Identity"));
+                    h.delete(&format!(r"Software\Microsoft\Office\{v}\Common\Identity"))?;
                 }
-                h.delete(r"Software\OpenSSH\Agent\Keys");
+                h.delete(r"Software\OpenSSH\Agent\Keys")?;
             }
             if on("remote") {
-                delete(r"Software\Microsoft\Terminal Server Client", &["Default", "Servers"]);
-                delete("Software", &[r"SimonTatham\PuTTY\Sessions", r"SimonTatham\PuTTY\SshHostKeys", r"Martin Prikryl\WinSCP 2\Sessions", r"Martin Prikryl\WinSCP 2\SshHostKeys", r"RealVNC\vncviewer", r"TightVNC\Viewer"]);
+                delete(r"Software\Microsoft\Terminal Server Client", &["Default", "Servers"])?;
+                delete("Software", &[r"SimonTatham\PuTTY\Sessions", r"SimonTatham\PuTTY\SshHostKeys", r"Martin Prikryl\WinSCP 2\Sessions", r"Martin Prikryl\WinSCP 2\SshHostKeys", r"RealVNC\vncviewer", r"TightVNC\Viewer"])?;
             }
         }
-        Which::Classes => delete(&format!(r"Local Settings\Software\{SHELL}"), &["BagMRU", "Bags", "MuiCache"]),
+        Which::Classes => delete(&format!(r"Local Settings\Software\{SHELL}"), &["BagMRU", "Bags", "MuiCache"])?,
     }
     Ok(())
 }
@@ -372,6 +406,25 @@ mod tests {
         }
         // nothing personal is left out, then the registry goes in as it is
         assert!(!exclude(&kinds(&["temp", "logs"]), &["Ada".into()]).has(r"\Users\Ada\NTUSER.DAT"));
+    }
+
+    #[test]
+    fn projects_and_notes_right_under_a_person_are_personal_too() {
+        let root = std::env::temp_dir().join(format!("wm_people_{}", std::process::id()));
+        for d in [r"Ada\AppData\Local", r"Ada\Desktop", r"Ada\Projects\x", r"Ada\.vscode", r"Ada\scoop", r"Ada.old\Belgeler", "Public", "Default"] {
+            std::fs::create_dir_all(root.join("Users").join(d)).unwrap();
+        }
+        for f in [r"Ada\NTUSER.DAT", r"Ada\ntuser.ini", r"Ada\notlar.txt", r"Ada\.bash_history"] {
+            std::fs::write(root.join("Users").join(f), "x").unwrap();
+        }
+        let p = people(&root).unwrap();
+        assert_eq!(p, ["Ada", "Ada.old"]);
+        assert_eq!(accounts(&root), ["Ada"]);
+        assert_eq!(loose(&root, &p), [r"\Users\Ada.old\Belgeler", r"\Users\Ada\Projects", r"\Users\Ada\notlar.txt"]);
+        assert_eq!(loose(&root, &["Yok".into()]), [r"\Users\Yok"]);
+        let x = exclude(&kinds(&["files", "history"]), &p).and(loose(&root, &p));
+        assert!(x.has(r"\Users\Ada\Projects\x\a.rs") && x.has(r"\Users\Ada\NOTLAR.txt") && x.has(r"\Users\Ada\.bash_history") && !x.has(r"\Users\Ada\.vscode\a") && !x.has(r"\Users\Ada\ntuser.ini"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// On this computer the list of people comes from their folders.

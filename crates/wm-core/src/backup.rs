@@ -81,13 +81,11 @@ pub fn guess(read: u64, small: bool, files_out: bool) -> (u64, u64) {
 }
 
 /// The path in the image of a file the capture asks about: Windows names it by the link, or by what the link leads to.
-fn inside<'a>(roots: &[String], path: &'a str) -> &'a str {
-    for r in roots {
-        if path.len() >= r.len() && path.is_char_boundary(r.len()) && path[..r.len()].eq_ignore_ascii_case(r) {
-            return &path[r.len()..];
-        }
-    }
-    path
+/// None = from nowhere we know.
+fn inside<'a>(roots: &[String], path: &'a str) -> Option<&'a str> {
+    let begins = |p: &str, r: &str| p.len() >= r.len() && p.is_char_boundary(r.len()) && p[..r.len()].eq_ignore_ascii_case(r);
+    let bare = path.strip_prefix(r"\\?\").unwrap_or(path);
+    roots.iter().find_map(|r| [path, bare].into_iter().find(|p| begins(p, r)).map(|p| &p[r.len()..]))
 }
 
 /// Films, pictures and archives are packed already.
@@ -138,6 +136,8 @@ struct Taking<'a> {
     /// Files of a cloud folder that are on this disk.
     here: Mutex<Vec<String>>,
     lost: Mutex<Vec<String>>,
+    /// A path from nowhere we know: what stays out could not be told from what goes in.
+    strange: Mutex<Option<String>>,
 }
 
 impl Watch for Taking<'_> {
@@ -146,7 +146,10 @@ impl Watch for Taking<'_> {
     }
 
     fn takes(&self, path: &str) -> bool {
-        let at = inside(&self.roots, path);
+        let Some(at) = inside(&self.roots, path) else {
+            *self.strange.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
+            return false;
+        };
         if self.out.has(at) {
             return false;
         }
@@ -169,7 +172,7 @@ impl Watch for Taking<'_> {
 
     /// A person's file that cannot be read is no reason to have no backup at all; one of Windows' own is.
     fn trouble(&self, path: &str, code: u32) -> bool {
-        let at = inside(&self.roots, path).to_lowercase();
+        let at = inside(&self.roots, path).unwrap_or(path).to_lowercase();
         let needed = at.starts_with(r"\windows\");
         self.run.line(format!("  ! {path} ({code})"));
         if !needed {
@@ -179,7 +182,7 @@ impl Watch for Taking<'_> {
     }
 
     fn stop(&self) -> bool {
-        self.run.control.stopped()
+        self.run.control.stopped() || self.strange.lock().is_ok_and(|s| s.is_some())
     }
 }
 
@@ -309,7 +312,12 @@ fn look(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
     } else if a.add {
         w.image = w.target.clone();
         // the old backups in it stay whatever happens from here on
-        w.image_later = Some(run.undo.later(Undo::image(&w.image)?)?);
+        let as_now = Undo::image(&w.image)?;
+        if run.undo.waits_for(&as_now) {
+            return Err(Fail::key("work_left").with(w.image.display()));
+        }
+        w.image_later = Some(run.undo.later(as_now.clone())?);
+        crate::undo::put_mark(&w.image, as_now.mark())?;
     } else {
         w.image = PathBuf::from(format!("{}{PART}", w.target.display()));
         w.image_later = Some(run.undo.later(Undo::File { path: w.image.clone() })?);
@@ -345,8 +353,12 @@ fn sort_out(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
 }
 
 /// Backups in the same folder do not go into the new one.
-fn exclude(a: &Ask, w: &Work) -> Exclude {
+fn exclude(a: &Ask, w: &Work, run: &Run) -> Exclude {
     let mut more: Vec<String> = Vec::new();
+    if a.leave_out.iter().any(|k| k == "files") {
+        more = traces::loose(&w.root, &w.people);
+        more.iter().for_each(|p| run.line(format!("    – {p}")));
+    }
     if letter_of(&a.folder).is_ok_and(|l| l.eq_ignore_ascii_case(&a.source)) {
         let own = points::in_folder(&a.folder).into_iter().map(|f| f.path).chain([w.target.clone()]);
         more.extend(own.map(|p| p.to_string_lossy()[2..].to_string()));
@@ -355,13 +367,18 @@ fn exclude(a: &Ask, w: &Work) -> Exclude {
 }
 
 fn capture(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
-    let out = exclude(a, w);
+    let out = exclude(a, w, run);
     let link = w.root.display().to_string();
-    let watch = Taking { run, roots: vec![link, w.device.clone(), w.device.replace(r"\\?\", r"\\.\")], out: &out, cloud: AtomicUsize::new(0), here: Mutex::default(), lost: Mutex::default() };
+    let watch = Taking { run, roots: vec![link, w.device.clone(), w.device.replace(r"\\?\", r"\\.\")], out: &out, cloud: AtomicUsize::new(0), here: Mutex::default(), lost: Mutex::default(), strange: Mutex::default() };
     let temp = w.dir.join("temp");
     let wim = if a.add && a.make == Make::Image { Wim::open_to_change(&w.image, &temp)? } else { Wim::create(&w.image, if a.small { Pack::Small } else { Pack::Fast }, &temp)? };
+    // (from the first moment: it holds everything of a Windows)
+    safe::read_only_for_others(&w.image);
     // (with the last backslash the content of the snapshot is meant, not the link)
-    let image = wim.capture(Path::new(&format!("{}\\", w.root.display())), a.check, &watch)?;
+    let image = wim.capture(Path::new(&format!("{}\\", w.root.display())), a.check, &watch).map_err(|e| match watch.strange.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        Some(p) => Fail::about("wim_capture", p),
+        None => e,
+    })?;
     w.index = wim.count();
     w.windows = if machine::system_drive().eq_ignore_ascii_case(&a.source) {
         let win = machine::windows();
@@ -457,19 +474,18 @@ pub(crate) fn onto_the_disk(file: &Path) -> Res<()> {
 
 fn check(w: &Work, run: &Run) -> Res<()> {
     onto_the_disk(&w.image)?;
-    read_whole(&w.image, run)
-}
-
-/// Every part of an image file, the older points in it too.
-pub(crate) fn read_whole(file: &Path, run: &Run) -> Res<()> {
-    let checked = crate::check::whole(file, &mut |p| {
-        run.percent(p);
-        !run.to_stop()
-    })?;
-    if !checked {
-        run.warn(t("Bu tür imaj dosyası önceden denetlenemiyor.", "This kind of image file cannot be checked beforehand."));
+    if !read_whole(&w.image, run)? {
+        run.warn(t("Bu tür imaj dosyası denetlenemiyor.", "This kind of image file cannot be checked."));
     }
     Ok(())
+}
+
+/// Every part of an image file, the older points in it too. False: a kind of file that cannot be read this way.
+pub(crate) fn read_whole(file: &Path, run: &Run) -> Res<bool> {
+    crate::check::whole(file, &mut |p| {
+        run.percent(p);
+        !run.to_stop()
+    })
 }
 
 /// The installer that goes onto the disc: it is inside the app itself.
@@ -481,15 +497,18 @@ fn disc(a: &Ask, w: &mut Work, tool: Tool, run: &Run) -> Res<()> {
     start::lay_out(&ground)?;
     let exe = w.dir.join(start::TOOL);
     std::fs::write(&exe, tool).map_err(io("work_dir"))?;
+    // the started system knows its own disc by a word that is on both
+    let id = start::new_id()?;
+    std::fs::create_dir_all(ground.join("WinMint")).and_then(|()| std::fs::write(ground.join(start::ID_ON_DISC), &id)).map_err(io("work_dir"))?;
     let boot = ground.join(r"sources\boot.wim");
     std::fs::create_dir_all(ground.join("sources")).map_err(io("work_dir"))?;
     let made = match winre::find(run) {
-        Ok(f) => start::system(&f, &exe, &boot, &w.dir, run),
+        Ok(f) => start::system(&f, &exe, &id, &boot, &w.dir, run),
         Err(e) => match &a.setup {
             None => Err(e),
             Some(iso) => {
                 let d = iso::Disc::open(iso)?;
-                start::system(&d.root().join(r"sources\boot.wim"), &exe, &boot, &w.dir, run)
+                start::system(&d.root().join(r"sources\boot.wim"), &exe, &id, &boot, &w.dir, run)
             }
         },
     };
@@ -503,6 +522,7 @@ fn disc(a: &Ask, w: &mut Work, tool: Tool, run: &Run) -> Res<()> {
         run.percent(10.0 + if a.check { 50.0 } else { 90.0 } * done as f64 / all.max(1) as f64);
         !run.control.stopped()
     })?;
+    safe::read_only_for_others(&part);
     if a.check {
         onto_the_disk(&part)?;
     }
@@ -539,6 +559,9 @@ fn close(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
         onto_the_disk(&w.image)?;
         if !a.add {
             finish(&w.image, &w.target)?;
+        }
+        if a.add {
+            crate::undo::take_mark(&w.image);
         }
         if let Some(l) = w.image_later.take() {
             run.undo.forget(l)?;
@@ -625,16 +648,17 @@ mod tests {
     #[test]
     fn a_path_is_the_same_by_the_link_and_by_the_snapshot() {
         let roots = vec![r"D:\WinMint_Work\kaynak".to_string(), r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy3".to_string()];
-        assert_eq!(inside(&roots, r"D:\winmint_work\KAYNAK\Users\Ada"), r"\Users\Ada");
-        assert_eq!(inside(&roots, r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy3\pagefile.sys"), r"\pagefile.sys");
-        assert_eq!(inside(&roots, r"\Users\Çağrı"), r"\Users\Çağrı");
+        assert_eq!(inside(&roots, r"D:\winmint_work\KAYNAK\Users\Ada"), Some(r"\Users\Ada"));
+        assert_eq!(inside(&roots, r"\\?\D:\WinMint_Work\kaynak\Users\Ada"), Some(r"\Users\Ada"));
+        assert_eq!(inside(&roots, r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy3\pagefile.sys"), Some(r"\pagefile.sys"));
+        assert_eq!(inside(&roots, r"E:\Users\Çağrı"), None);
     }
 
     #[test]
     fn what_is_left_out_and_what_is_forgiven() {
         let (run, _h) = crate::job::tests::a_run();
         let out = traces::exclude(&["browsers".into()], &["Ada".into()]);
-        let w = Taking { run: &run, roots: vec![r"D:\WinMint_Work\kaynak".into()], out: &out, cloud: AtomicUsize::new(0), here: Mutex::default(), lost: Mutex::default() };
+        let w = Taking { run: &run, roots: vec![r"D:\WinMint_Work\kaynak".into()], out: &out, cloud: AtomicUsize::new(0), here: Mutex::default(), lost: Mutex::default(), strange: Mutex::default() };
         assert!(!w.takes(r"D:\WinMint_Work\kaynak\pagefile.sys"));
         assert!(!w.takes(r"D:\WinMint_Work\kaynak\Users\Ada\AppData\Local\Google\Chrome\User Data"));
         assert!(w.takes(r"D:\WinMint_Work\kaynak\Users\Ada\AppData\Local\Google\Chrome"));

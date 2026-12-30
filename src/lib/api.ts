@@ -125,6 +125,8 @@ export interface Disk {
   bus: string;
   size: number;
   parts: Part[];
+  /** Known to hold nothing at all. (Without partitions, but not blank: nobody here can say what is on it.) */
+  blank: boolean;
   ours: boolean;
   mark: string;
   /** Why it cannot be chosen, in words. */

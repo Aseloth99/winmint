@@ -86,6 +86,7 @@
         <p class="how tone-{end.tone || 'muted'}">{tr(end.key)}</p>
         {#if j.text}<p class="text">{j.text}</p>{/if}
         {#if bootHow}<p class="hint">{tr(bootHow)}</p>{/if}
+        {#if good && j.job === "backup"}<p class="hint">{tr("backupTry")}</p>{/if}
         <p class="hint">{trf("jobTook", { time: duration(j.ms / 1000, store.lang) })}</p>
       {:else if j.asking}
         <p class="how">{tr("jobAsking")}</p>

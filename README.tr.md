@@ -25,9 +25,10 @@ hazırlar ve Windows'un bakımını yapar. Her şey kendi bilgisayarınızda olu
 
 > Bu sayfadaki görüntülerde uydurma bir bilgisayar var. Arayüz Türkçe ve İngilizcedir.
 
-> **İlk sürümden önce.** Yedek alma, nokta ekleme, geri yükleme, kendi başına açılan disk ve USB'ye yazma sanal makinelerde
-> denendi; iş yarıdayken elektriğin kesilmesi de. Çalışan, tam bir Windows'la deneme henüz yapılmadı, bu yüzden indirilecek bir
-> dosya da yok. Kendiniz derlerseniz, hiçbir şeyin tek kopyasını ona bırakmayın.
+> **Bu, ilk sürüm.** Nokta ekleme, geri yükleme, kendi başına açılan disk ve USB'ye yazma sanal makinelerde denendi; iş
+> yarıdayken elektriğin kesilmesi de. Tam bir Windows'un çalışırken yedeklenmesi henüz böyle bir denemeden geçmedi; sırada o
+> var. Bir yedeğe güvenmeden önce onu bir kez boş bir diske ya da sanal makineye kurup açıldığını görün ve hiçbir şeyin tek
+> kopyasını ona bırakmayın.
 
 ## Öne çıkanlar
 
@@ -52,8 +53,6 @@ hazırlar ve Windows'un bakımını yapar. Her şey kendi bilgisayarınızda olu
 - **Komut satırı**: betikler ve yapay zekâ araçları için (`--cli`, JSON Lines). Hiçbir zaman disk silmez.
 
 ## Kurulum
-
-İlk sürüm çıkınca şöyle olacak:
 
 **Resmî sürüm.** `WinMint.exe` dosyasını [macik.com.tr](https://macik.com.tr) adresinden indirin. Tek dosyadır, kurulum
 istemez. Güncellemeler yerine yazabilsin diye yazma izniniz olan bir klasöre koyun (örneğin Masaüstü). Microsoft Edge WebView2

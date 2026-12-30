@@ -248,7 +248,8 @@ pub fn execute<S>(title: &str, steps: Vec<Step<S>>, state: &mut S, run: &Run) ->
         run.percent(0.0);
         let r = run.check().and_then(|()| {
             run.whole.store(s.whole, Ordering::SeqCst);
-            let r = (s.body)(state, run);
+            // (a mistake of ours in a step must not leave a half finished thing behind, nor a window that waits forever)
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (s.body)(state, run))).unwrap_or(Err(Fail::key("crashed")));
             run.whole.store(false, Ordering::SeqCst);
             r
         });
@@ -349,6 +350,21 @@ pub(crate) mod tests {
         ];
         assert_eq!(execute("iş", steps, &mut (), &run), Ended::Failed);
         assert_eq!(end(&h), Event::End { how: Ended::Failed, text: "Diske yazılamadı. Diskte yer kalmadı.".into(), path: None });
+    }
+
+    #[test]
+    fn a_crash_in_a_step_is_an_end_like_another() {
+        let (run, h) = a_run();
+        let dir = std::env::temp_dir().join(format!("wm_crash_{}.wim.winmint", std::process::id()));
+        std::fs::write(&dir, "x").unwrap();
+        let file = dir.clone();
+        let steps = vec![step("a", 1.0, move |_: &mut (), r: &Run| {
+            r.undo.later(crate::undo::Undo::File { path: file })?;
+            panic!("a mistake")
+        })];
+        assert_eq!(execute("iş", steps, &mut (), &run), Ended::Failed);
+        assert!(matches!(end(&h), Event::End { how: Ended::Failed, text, .. } if text.contains("beklenmeyen")));
+        assert!(!dir.exists(), "taken back");
     }
 
     #[test]

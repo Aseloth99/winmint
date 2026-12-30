@@ -69,7 +69,7 @@
       <button type="button" class={["disk", { on }]} role="radio" aria-checked={on} disabled={!!d.why} onclick={() => onchange(d)}>
         <span class="top">
           <Icon name={d.bus === "USB" ? "usb" : "disk"} size={19} hued />
-          <span class="who"><b>{d.model}</b><small>{size(d.size, store.lang)} · {d.bus} · {d.parts.length ? trf("nParts", { n: d.parts.length }) : tr("empty")}</small></span>
+          <span class="who"><b>{d.model}</b><small>{size(d.size, store.lang)} · {d.bus} · {d.parts.length ? trf("nParts", { n: d.parts.length }) : tr(d.blank ? "empty" : "noParts")}</small></span>
           <span class="radio">{#if on}<i></i>{/if}</span>
         </span>
         {#if parts(d).length}

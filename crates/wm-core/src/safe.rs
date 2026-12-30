@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT};
 use windows::Win32::Security::{
-    IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, GetAce, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows::core::HSTRING;
@@ -23,16 +23,45 @@ pub fn own_path() -> Option<PathBuf> {
     crate::machine::known(&windows::Win32::UI::Shell::FOLDERID_ProgramData).map(|d| d.join("WinMint"))
 }
 
-fn owned_by_administrators(path: &Path) -> bool {
-    let (mut owner, mut sd) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
-    // SAFETY: the owner points into the descriptor, which is freed after it was looked at.
+const READ: u32 = 0x0012_00A9;
+
+fn trusted(who: PSID) -> bool {
+    // SAFETY: a SID inside a descriptor that is still there.
+    unsafe { IsWellKnownSid(who, WinBuiltinAdministratorsSid).as_bool() || IsWellKnownSid(who, WinLocalSystemSid).as_bool() }
+}
+
+/// Is a file or a folder the administrators', and may everybody else read it at most? (A disk without rights, FAT or
+/// exFAT, says no.)
+pub fn only_administrators_write(path: &Path) -> bool {
+    let (mut owner, mut acl, mut sd) = (PSID::default(), std::ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
+    // SAFETY: the owner and the list point into the descriptor, which is freed after they were looked at.
     unsafe {
-        let r = GetNamedSecurityInfoW(&HSTRING::from(path), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, Some(&mut owner), None, None, None, &mut sd);
-        let yes = r.is_ok() && (IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool() || IsWellKnownSid(owner, WinLocalSystemSid).as_bool());
+        if GetNamedSecurityInfoW(&HSTRING::from(path), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Some(&mut owner), None, Some(&mut acl), None, &mut sd).is_err() {
+            return false;
+        }
+        // (no list at all lets everybody do everything)
+        let good = !acl.is_null()
+            && trusted(owner)
+            && (0..(*acl).AceCount).all(|i| {
+                let mut ace = std::ptr::null_mut();
+                if GetAce(acl, i.into(), &mut ace).is_err() {
+                    return false;
+                }
+                let ace = ace as *mut ACCESS_ALLOWED_ACE;
+                // (0 = allows, 1 = denies; the rarer kinds are not looked into)
+                match (*ace).Header.AceType {
+                    0 => (*ace).Mask & !(READ | GENERIC_READ | GENERIC_EXECUTE) == 0 || trusted(PSID(&raw mut (*ace).SidStart as *mut _)),
+                    1 => true,
+                    _ => false,
+                }
+            });
         LocalFree(Some(HLOCAL(sd.0)));
-        yes
+        good
     }
 }
+
+const GENERIC_READ: u32 = 0x8000_0000;
+const GENERIC_EXECUTE: u32 = 0x2000_0000;
 
 fn make(path: &Path, rights: &str) -> Res<()> {
     let mut sd = PSECURITY_DESCRIPTOR::default();
@@ -46,11 +75,12 @@ fn make(path: &Path, rights: &str) -> Res<()> {
     }
 }
 
-/// WinMint's own folder. One that somebody without administrator rights has put there is thrown away first.
+/// WinMint's own folder. One that somebody without administrator rights has put there, or could change, is thrown away
+/// first.
 pub fn own_folder() -> Res<PathBuf> {
     let path = own_path().ok_or(Fail::key("work_dir"))?;
     if let Ok(m) = path.symlink_metadata() {
-        if m.is_dir() && !m.file_type().is_symlink() && owned_by_administrators(&path) {
+        if m.is_dir() && !m.file_type().is_symlink() && only_administrators_write(&path) {
             return Ok(path);
         }
         if m.is_dir() && !m.file_type().is_symlink() { remove_tree(&path)? } else { std::fs::remove_dir(&path).or_else(|_| std::fs::remove_file(&path)).map_err(crate::fail::io("work_dir"))? }
@@ -63,8 +93,7 @@ pub fn own_folder() -> Res<PathBuf> {
 /// not be able to slip something into a Windows that is put on a disk later. (Other file systems have no rights.)
 pub fn read_only_for_others(path: &Path) -> bool {
     use windows::Win32::Security::Authorization::SetNamedSecurityInfoW;
-    use windows::Win32::Security::{ACCESS_ALLOWED_ACE, ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, GetAce, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE};
-    const READ: u32 = 0x0012_00A9;
+    use windows::Win32::Security::{CreateWellKnownSid, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE};
     let name = HSTRING::from(path);
     let (mut acl, mut sd) = (std::ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
     // SAFETY: the list points into the descriptor, which is freed at the end; its entries are changed in place.
@@ -81,10 +110,8 @@ pub fn read_only_for_others(path: &Path) -> bool {
             }
             let ace = ace as *mut ACCESS_ALLOWED_ACE;
             (*ace).Header.AceFlags &= !0x10; // (from the folder until now, its own from now on)
-            let who = PSID(&raw mut (*ace).SidStart as *mut _);
-            let trusted = IsWellKnownSid(who, WinBuiltinAdministratorsSid).as_bool() || IsWellKnownSid(who, WinLocalSystemSid).as_bool();
             // (0 = an entry that allows)
-            if (*ace).Header.AceType == 0 && !trusted {
+            if (*ace).Header.AceType == 0 && !trusted(PSID(&raw mut (*ace).SidStart as *mut _)) {
                 (*ace).Mask = if (*ace).Mask & 0xF000_0000 != 0 { READ } else { (*ace).Mask & READ };
             }
         }
@@ -102,7 +129,7 @@ pub fn read_only_for_others(path: &Path) -> bool {
 /// Rights, times and attributes of one file for another that takes its place.
 pub fn as_like(from: &Path, to: &Path) -> Res<()> {
     use std::os::windows::fs::{FileTimesExt, MetadataExt};
-    use windows::Win32::Security::{DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetFileSecurityW, LABEL_SECURITY_INFORMATION, SACL_SECURITY_INFORMATION, SetFileSecurityW};
+    use windows::Win32::Security::{GROUP_SECURITY_INFORMATION, GetFileSecurityW, LABEL_SECURITY_INFORMATION, SACL_SECURITY_INFORMATION, SetFileSecurityW};
     use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SetFileAttributesW};
     let bad = |e: std::io::Error| crate::fail::io("disk_write")(e).with(to.display());
     let m = from.symlink_metadata().map_err(|e| crate::fail::io("file_read")(e).with(from.display()))?;
@@ -132,6 +159,102 @@ pub fn as_like(from: &Path, to: &Path) -> Res<()> {
     unsafe { SetFileAttributesW(&dst, FILE_FLAGS_AND_ATTRIBUTES((m.file_attributes() & PLAIN).max(0x80))) }.map_err(os("disk_write"))
 }
 
+/// Of the variables a process gets, these say nothing a program could be led astray with.
+const HARMLESS: &[&str] = &[
+    "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "OS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "SESSIONNAME", "USERDOMAIN", "USERNAME",
+];
+
+/// The others, as Windows itself knows them: first those the places below are written with ("%SystemDrive%\ProgramData").
+fn system_environment() -> Vec<(&'static str, PathBuf)> {
+    let win = crate::machine::windows_folder();
+    let sys = win.join("System32");
+    let path = std::env::join_paths([&sys, &win, &sys.join("Wbem"), &sys.join(r"WindowsPowerShell\v1.0")]).unwrap_or_default();
+    vec![
+        ("SystemRoot", win.clone()),
+        ("windir", win),
+        ("SystemDrive", crate::machine::system_drive().into()),
+        ("ComSpec", sys.join("cmd.exe")),
+        ("Path", path.into()),
+        ("PATHEXT", ".COM;.EXE;.BAT;.CMD".into()),
+    ]
+}
+
+/// Then its places. (Windows is asked while only the first ones stand.)
+fn places() -> impl Iterator<Item = (&'static str, PathBuf)> {
+    use windows::Win32::UI::Shell::*;
+    [
+        ("USERPROFILE", FOLDERID_Profile),
+        ("ProgramData", FOLDERID_ProgramData),
+        ("ALLUSERSPROFILE", FOLDERID_ProgramData),
+        ("ProgramFiles", FOLDERID_ProgramFiles),
+        ("ProgramW6432", FOLDERID_ProgramFiles),
+        ("ProgramFiles(x86)", FOLDERID_ProgramFilesX86),
+        ("CommonProgramFiles", FOLDERID_ProgramFilesCommon),
+        ("CommonProgramFiles(x86)", FOLDERID_ProgramFilesCommonX86),
+        ("PUBLIC", FOLDERID_Public),
+        ("APPDATA", FOLDERID_RoamingAppData),
+        ("LOCALAPPDATA", FOLDERID_LocalAppData),
+    ]
+    .into_iter()
+    .filter_map(|(name, id)| crate::machine::known(&id).map(|p| (name, p)))
+}
+
+/// For passing things: administrators only, and every process its own.
+const TEMP: &str = "gecici";
+
+fn temp() -> Option<PathBuf> {
+    let all = own_folder().ok()?.join(TEMP);
+    if !all.is_dir() {
+        make(&all, ADMINS_ONLY).ok()?;
+    }
+    let mine = all.join(std::process::id().to_string());
+    let _ = remove_tree(&mine);
+    std::fs::create_dir(&mine).ok().map(|()| mine)
+}
+
+/// For a process with administrator rights: its variables come from the user, and so from any program of the user's
+/// (one can make .NET load a library, another moves `windir`), and Windows' tools hand them on. From here on there are
+/// only our own. Nor may a library lying beside the program, in Downloads say, come in.
+pub fn alone() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+        // SAFETY: a setting of this process; on Windows the variables may be changed from any thread.
+        unsafe {
+            let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+            for (name, _) in std::env::vars_os() {
+                let n = name.to_string_lossy().to_uppercase();
+                if !n.is_empty() && !n.starts_with('=') && !HARMLESS.contains(&n.as_str()) && !n.starts_with("WINMINT_") {
+                    std::env::remove_var(&name);
+                }
+            }
+            for (name, value) in system_environment().into_iter().chain(places()) {
+                std::env::set_var(name, value);
+            }
+            if let Some(t) = temp() {
+                std::env::set_var("TEMP", &t);
+                std::env::set_var("TMP", &t);
+            }
+        }
+    });
+}
+
+/// What processes that are gone left in the folder for passing things.
+pub fn empty_temp() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let Some(all) = own_path().map(|d| d.join(TEMP)) else { return };
+    for e in std::fs::read_dir(all).into_iter().flatten().flatten() {
+        let there = e.file_name().to_string_lossy().parse().is_ok_and(|id| {
+            // SAFETY: the handle is closed.
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).map(|h| CloseHandle(h)).is_ok() }
+        });
+        if !there {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 fn empty(path: &Path, rights: &str) -> Res<()> {
     if path.symlink_metadata().is_ok() {
         remove_tree(path)?;
@@ -147,4 +270,29 @@ pub fn work_folder(path: &Path) -> Res<()> {
 /// One everybody may look into.
 pub fn open_work_folder(path: &Path) -> Res<()> {
     empty(path, READ_BY_ALL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_of_anybodys_is_not_the_administrators() {
+        let f = std::env::temp_dir().join(format!("wm_rights_{}.txt", std::process::id()));
+        std::fs::write(&f, "x").unwrap();
+        assert!(!only_administrators_write(&f));
+        assert!(!only_administrators_write(&f.with_extension("yok")));
+        std::fs::remove_file(f).unwrap();
+    }
+
+    #[test]
+    fn windows_says_its_own_places_itself() {
+        let e: Vec<_> = system_environment().into_iter().chain(places()).collect();
+        let of = |n: &str| e.iter().find(|x| x.0 == n).map(|x| x.1.clone()).unwrap_or_default();
+        for n in ["SystemRoot", "windir", "ComSpec", "ProgramData", "ProgramFiles", "USERPROFILE", "LOCALAPPDATA"] {
+            assert!(of(n).exists(), "{n}: {:?}", of(n));
+        }
+        assert!(std::env::split_paths(&of("Path")).all(|p| p.is_dir()), "{:?}", of("Path"));
+        assert!(!e.iter().any(|x| HARMLESS.contains(&x.0.to_uppercase().as_str())));
+    }
 }

@@ -10,6 +10,8 @@
   const used = $derived(disk.parts.reduce((sum, p) => sum + (p.drive ? p.drive.size - p.drive.free : 0), 0));
   /** What nobody can look into from here: locked by BitLocker, of another system, or without a letter. */
   const unseen = $derived(disk.parts.filter((p) => !p.drive && ["data", "shared", "other"].includes(p.kind) && p.size > 64 * 1024 ** 2));
+  /** Another system may start from here. */
+  const boots = $derived(disk.parts.filter((p) => p.kind === "boot"));
   const drives = $derived(disk.parts.flatMap((p) => (p.drive ? [p.drive] : [])));
 </script>
 
@@ -23,10 +25,14 @@
     {#each unseen as p (p.number)}
       <li><b>{tr("unseenPart")}</b> <span class="muted">{size(p.size, store.lang)}</span></li>
     {/each}
-    {#if !drives.length && !unseen.length}
-      <li class="muted">{disk.parts.length ? trf("nParts", { n: disk.parts.length }) : tr("empty")}</li>
+    {#each boots as p (p.number)}
+      <li>{tr("bootPart")} <span class="muted">{size(p.size, store.lang)}</span></li>
+    {/each}
+    {#if !drives.length && !unseen.length && !boots.length}
+      <li class="muted">{disk.parts.length ? trf("nParts", { n: disk.parts.length }) : tr(disk.blank ? "empty" : "noParts")}</li>
     {/if}
   </ul>
+  {#if !disk.parts.length && !disk.blank}<p class="full tone-warn">{tr("noPartsHint")}</p>{/if}
   {#if unseen.length}<p class="full tone-warn">{tr("unseenHint")}</p>{/if}
   {#if used > 32 * 1024 ** 3}<p class="full tone-warn">{trf("fullDisk", { used: size(used, store.lang) })}</p>{/if}
 </div>

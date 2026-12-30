@@ -103,8 +103,9 @@ fn store(w: &str, r: &Run) -> Res<()> {
 fn check_disk(w: &str, r: &Run) -> Res<()> {
     let args: Vec<&str> = if is_live(w) { vec![w, "/scan"] } else { vec![w] };
     match tools::told(r, "chkdsk.exe", &args)? {
-        0 => r.note(t("Diskte hata yok", "No errors on the disk")),
-        1 | 2 => r.note(t("Bulunan hatalar düzeltildi", "The errors that were found are repaired")),
+        // (2: some tidying could be done, which a look alone does not do)
+        0 | 2 => r.note(t("Diskte hata yok", "No errors on the disk")),
+        1 => r.note(t("Bulunan hatalar düzeltildi", "The errors that were found are repaired")),
         c => r.warn(tf!("Düzeltilemeyen hatalar var (kod {}). Yeniden başlatıp tekrar deneyin; sürerse disk arızalı olabilir.", "Some errors could not be repaired (code {}). Restart and try again; if they stay, the disk may be failing.", c)),
     }
     Ok(())
@@ -148,13 +149,13 @@ fn boot_repair(w: &str, r: &Run) -> Res<()> {
         let dir = PathBuf::from(format!("{}\\{}", machine::system_drive(), crate::undo::WORK));
         r.undo.later(Undo::WorkDir { path: dir.clone() })?;
         safe::work_folder(&dir)?;
+        let on = disks::list().into_iter().find(|d| d.number == disk).ok_or(Fail::key("boot_missing"))?;
+        r.undo.later(Undo::Letter { letter, disk: disks::make_of(&on.mark).into() })?;
         let script = dir.join("harf.txt");
         std::fs::write(&script, format!("select disk {disk}\r\nselect partition {part}\r\nassign letter={letter}\r\nexit\r\n")).map_err(io("work_dir"))?;
         if tools::told(r, "diskpart.exe", &["/s", &script.display().to_string()])? != 0 {
             return Err(Fail::key("boot_missing"));
         }
-        let volume = machine::volume_of(&format!("{letter}:\\")).ok_or(Fail::key("boot_missing"))?;
-        r.undo.later(Undo::Letter { letter, volume })?;
         let bcd = format!(r"{letter}:\EFI\Microsoft\Boot\BCD");
         let _ = tools::told(r, "bcdedit.exe", &["/store", &bcd, "/export", &old.display().to_string()])?;
         tools::told(r, "bcdboot.exe", &[&windows, "/s", &format!("{letter}:"), "/f", "UEFI"])?
@@ -208,7 +209,7 @@ fn update_reset(r: &Run) -> Res<()> {
     tools::powershell(
         r,
         "$s='usosvc','wuauserv','bits','dosvc';$s|%{Stop-Service $_ -Force -ErrorAction SilentlyContinue};\
-         Remove-Item \"$env:windir\\SoftwareDistribution\\Download\\*\" -Recurse -Force -ErrorAction SilentlyContinue;\
+         Remove-Item \"$([Environment]::GetFolderPath('Windows'))\\SoftwareDistribution\\Download\\*\" -Recurse -Force -ErrorAction SilentlyContinue;\
          'wuauserv','bits','dosvc','usosvc'|%{Start-Service $_ -ErrorAction SilentlyContinue}",
     )?;
     r.note(t("Yarım kalan indirmeler silindi, güncellemeleri yeniden denetleyin", "Unfinished downloads are gone; check for updates again"));
@@ -265,14 +266,9 @@ impl Winget {
 }
 
 /// winget, where the Store put it. The file people call it by lies in a folder of the user's own, where any program
-/// could put another in its place, and ours would start that one with administrator rights: so it has to be the link
-/// Windows made, to the program in the folder only Windows writes to. While `Held` lives nobody can change it.
-struct Held {
-    at: PathBuf,
-    _file: std::fs::File,
-}
-
-fn winget() -> Res<Held> {
+/// could put another in its place, and ours would start that one with administrator rights: so it is only read, and what
+/// is started is the program it leads to, in the folder only Windows writes to.
+fn winget() -> Res<PathBuf> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
@@ -281,35 +277,36 @@ fn winget() -> Res<Held> {
     const THE_LINK_ITSELF: u32 = 0x0020_0000;
     let no = || Fail::key("no_winget");
     let at = machine::known(&windows::Win32::UI::Shell::FOLDERID_LocalAppData).ok_or_else(no)?.join(r"Microsoft\WindowsApps\winget.exe");
-    let file = std::fs::OpenOptions::new().read(true).share_mode(1).custom_flags(THE_LINK_ITSELF).open(&at).map_err(|_| no())?;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(THE_LINK_ITSELF).open(&at).map_err(|_| no())?;
     let mut b = vec![0u8; 16 << 10];
     let mut n = 0u32;
     // SAFETY: the file is open, the buffer's own length.
     unsafe { DeviceIoControl(HANDLE(file.as_raw_handle()), FSCTL_GET_REPARSE_POINT, None, 0, Some(b.as_mut_ptr() as *mut _), b.len() as u32, Some(&mut n), None) }.map_err(|_| no())?;
     b.truncate(n as usize);
     let store = machine::known(&windows::Win32::UI::Shell::FOLDERID_ProgramFiles).ok_or_else(no)?.join("WindowsApps");
-    if leads_to_winget(&b, &store) { Ok(Held { at, _file: file }) } else { Err(no()) }
+    leads_to(&b, &store).filter(|p| p.is_file()).ok_or_else(no)
 }
 
 /// The content of such a link: its kind, the package, the program's name in it, and the file.
-fn leads_to_winget(link: &[u8], store: &Path) -> bool {
+fn leads_to(link: &[u8], store: &Path) -> Option<PathBuf> {
     const APP_LINK: u32 = 0x8000_001B;
     const PACKAGE: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
     if link.len() < 12 || u32::from_le_bytes([link[0], link[1], link[2], link[3]]) != APP_LINK {
-        return false;
+        return None;
     }
     let wide: Vec<u16> = link[12..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
     let parts: Vec<String> = wide.split(|&c| c == 0).map(String::from_utf16_lossy).collect();
-    let [package, app, file, ..] = parts.as_slice() else { return false };
+    let [package, app, file, ..] = parts.as_slice() else { return None };
     let folder = file.strip_prefix(&format!("{}\\", store.display())).and_then(|f| f.strip_suffix(r"\winget.exe")).unwrap_or("");
-    package == PACKAGE && app == &format!("{PACKAGE}!winget") && folder.starts_with("Microsoft.DesktopAppInstaller_") && folder.ends_with("__8wekyb3d8bbwe") && !folder.contains(['\\', '/'])
+    let good = package == PACKAGE && app == &format!("{PACKAGE}!winget") && folder.starts_with("Microsoft.DesktopAppInstaller_") && folder.ends_with("__8wekyb3d8bbwe") && !folder.contains(['\\', '/']);
+    good.then(|| file.into())
 }
 
 fn programs(r: &Run) -> Res<()> {
     let winget = winget()?;
     let mut w = Winget::default();
     let args = ["upgrade", "--all", "--silent", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"];
-    let code = tools::run_at(r, &winget.at, &args, Says::Utf8, &mut |l| {
+    let code = tools::run_at(r, &winget, &args, Says::Utf8, &mut |l| {
         w.hear(l);
         r.line(format!("    {l}"));
     })?;
@@ -324,7 +321,7 @@ fn programs(r: &Run) -> Res<()> {
     }
     // what became of them says the list, asked for once more
     let mut list = Vec::new();
-    tools::run_at(r, &winget.at, &["upgrade", "--source", "winget", "--disable-interactivity"], Says::Utf8, &mut |l| list.push(l.to_string()))?;
+    tools::run_at(r, &winget, &["upgrade", "--source", "winget", "--disable-interactivity"], Says::Utf8, &mut |l| list.push(l.to_string()))?;
     let (old, new): (Vec<_>, Vec<_>) = w.seen.iter().partition(|(_, id)| Winget::still_old(id, &list));
     let names = |l: &[&(String, String)]| l.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", ");
     if old.is_empty() {
@@ -554,18 +551,18 @@ mod tests {
         const P: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
         const A: &str = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe!winget";
         const F: &str = r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.29.0.0_x64__8wekyb3d8bbwe\winget.exe";
-        assert!(leads_to_winget(&link(0x8000_001B, [P, A, F]), store));
-        assert!(!leads_to_winget(&link(0xA000_000C, [P, A, F]), store));
-        assert!(!leads_to_winget(&link(0x8000_001B, [P, A, r"C:\Users\Ada\winget.exe"]), store));
-        assert!(!leads_to_winget(&link(0x8000_001B, [P, A, r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_x\..\..\y__8wekyb3d8bbwe\winget.exe"]), store));
-        assert!(!leads_to_winget(&link(0x8000_001B, ["Evil_1234", A, F]), store));
-        assert!(!leads_to_winget(b"MZ", store));
-        // where there is one it passes, and it can be started while it is held
-        println!("winget: {:?}", winget().map(|w| w.at.display().to_string()));
+        assert_eq!(leads_to(&link(0x8000_001B, [P, A, F]), store).as_deref(), Some(Path::new(F)));
+        assert_eq!(leads_to(&link(0xA000_000C, [P, A, F]), store), None);
+        assert_eq!(leads_to(&link(0x8000_001B, [P, A, r"C:\Users\Ada\winget.exe"]), store), None);
+        assert_eq!(leads_to(&link(0x8000_001B, [P, A, r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_x\..\..\y__8wekyb3d8bbwe\winget.exe"]), store), None);
+        assert_eq!(leads_to(&link(0x8000_001B, ["Evil_1234", A, F]), store), None);
+        assert_eq!(leads_to(b"MZ", store), None);
+        // where there is one it passes, and it can be started from where it is
+        println!("winget: {:?}", winget());
         if let Ok(w) = winget() {
             let (r, _) = crate::job::tests::a_run();
             let mut said = String::new();
-            assert_eq!(tools::run_at(&r, &w.at, &["--version"], Says::Utf8, &mut |l| said += l).unwrap(), 0);
+            assert_eq!(tools::run_at(&r, &w, &["--version"], Says::Utf8, &mut |l| said += l).unwrap(), 0);
             assert!(said.starts_with('v'), "{said}");
         }
     }

@@ -29,7 +29,7 @@ pub fn pc() -> Value {
         "uefi": deploy::uefi(),
         "drives": drives,
         "now": care::now(),
-        "people": traces::people(&root).unwrap_or_default(),
+        "people": traces::accounts(&root),
         "folders": traces::other_folders(&root),
         "region": machine::region(),
         "timeZone": machine::time_zone(),
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_disk_says_why_it_cannot_be_chosen() {
-        let d = |bus, size, ours| Disk { number: 4, model: "x".into(), bus, size, parts: vec![], ours, mark: "m".into(), signature: None };
+        let d = |bus, size, ours| Disk { number: 4, model: "x".into(), bus, size, parts: vec![], blank: false, ours, mark: "m".into(), signature: None };
         let on = |n| [Home::On(vec![n])];
         assert!(why_not(&d("NVMe", 100, false), false, 50, &on(1)).is_none());
         assert!(why_not(&d("NVMe", 100, true), false, 50, &[]).is_some());

@@ -37,11 +37,12 @@ pub enum Undo {
     WorkDir { path: PathBuf },
     /// A half written file.
     File { path: PathBuf },
-    /// A drive letter given to the boot partition.
-    Letter { letter: char, volume: String },
+    /// A drive letter given for the time of a job, on this disk (`disks::make_of`).
+    Letter { letter: char, disk: String },
     /// An image file something is being added to: new things go behind its old end, so with the old head (where the
-    /// lists are) and the old length it is again what it was, to the byte.
-    Image { path: PathBuf, length: u64, head: String },
+    /// lists are) and the old length it is again what it was, to the byte. `mark` lies beside the file (`put_mark`)
+    /// for as long as that is true.
+    Image { path: PathBuf, length: u64, head: String, mark: String },
 }
 
 /// The head of an image file (wimgapi.h: 208 bytes).
@@ -54,6 +55,29 @@ fn hex(b: &[u8]) -> String {
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
     (s.len() == HEAD * 2 && s.is_ascii()).then(|| (0..HEAD).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()).flatten()
+}
+
+/// Beside an image file while something is being added to it. Whoever adds next, on this computer or another, puts a
+/// mark of its own there: an old list that comes back to the file (after a disk was away, say) then leaves it alone.
+fn mark_of(image: &Path) -> PathBuf {
+    let mut s = image.as_os_str().to_owned();
+    s.push(".adding");
+    s.into()
+}
+
+/// After it is on the list, before the first change.
+pub fn put_mark(image: &Path, mark: &str) -> Res<()> {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+    const HIDDEN: u32 = 2;
+    let at = mark_of(image);
+    let _ = std::fs::remove_file(&at);
+    std::fs::OpenOptions::new().write(true).create_new(true).attributes(HIDDEN).open(&at).and_then(|mut f| f.write_all(mark.as_bytes()).and_then(|()| f.sync_all())).map_err(|e| io("disk_write")(e).with(at.display()))
+}
+
+/// The file is finished, or is again what it was.
+pub fn take_mark(image: &Path) {
+    let _ = std::fs::remove_file(mark_of(image));
 }
 
 impl Undo {
@@ -70,11 +94,17 @@ impl Undo {
         // (by the disk's own name: after a restart an external disk may have another letter)
         let s = path.to_string_lossy();
         let named = s.get(..3).and_then(crate::machine::volume_of).map(|v| PathBuf::from(format!("{v}{}", &s[3..])));
-        Ok(Undo::Image { path: named.unwrap_or_else(|| path.into()), length: f.metadata().map_err(bad)?.len(), head: hex(&head) })
+        let mut mark = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut mark).map_err(|_| Fail::key("work_dir"))?;
+        Ok(Undo::Image { path: named.unwrap_or_else(|| path.into()), length: f.metadata().map_err(bad)?.len(), head: hex(&head), mark: hex(&mark) })
+    }
+
+    pub fn mark(&self) -> &str {
+        if let Undo::Image { mark, .. } = self { mark } else { "" }
     }
 }
 
-fn as_it_was(path: &Path, length: u64, head: &[u8]) -> Res<()> {
+fn as_it_was(path: &Path, length: u64, head: &[u8], mark: &str) -> Res<()> {
     use std::io::{Read, Seek, Write};
     let bad = |e: std::io::Error| io("disk_write")(e).with(path.display());
     let mut f = match std::fs::OpenOptions::new().read(true).write(true).open(path) {
@@ -86,6 +116,13 @@ fn as_it_was(path: &Path, length: u64, head: &[u8]) -> Res<()> {
         }
         Err(e) => return Err(bad(e)),
     };
+    // nothing was begun, or something else was added since and is finished
+    match std::fs::read(mark_of(path)) {
+        Ok(m) if m == mark.as_bytes() => {}
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(bad(e)),
+    }
     let mut now = [0u8; 8];
     f.read_exact(&mut now).map_err(bad)?;
     if now != MAGIC || f.metadata().map_err(bad)?.len() < length {
@@ -94,7 +131,9 @@ fn as_it_was(path: &Path, length: u64, head: &[u8]) -> Res<()> {
     f.set_len(length).map_err(bad)?;
     f.rewind().map_err(bad)?;
     f.write_all(head).map_err(bad)?;
-    f.sync_all().map_err(bad)
+    f.sync_all().map_err(bad)?;
+    take_mark(path);
+    Ok(())
 }
 
 /// Throws away files another run was cut off at, where no list knows them (a job without administrator rights keeps
@@ -129,9 +168,10 @@ impl Undo {
             // X:\WinMint_Work, nothing deeper
             Undo::WorkDir { path } => last_name(path) == WORK && path.parent().is_some_and(|d| d.parent().is_none()),
             Undo::File { path } => path.is_absolute() && last_name(path).ends_with(PART) && !path.components().any(|c| matches!(c, std::path::Component::ParentDir)),
-            Undo::Letter { letter, volume } => letter.is_ascii_uppercase() && volume.starts_with(r"\\?\Volume{"),
-            Undo::Image { path, length, head } => {
-                path.is_absolute()
+            Undo::Letter { letter, disk } => letter.is_ascii_uppercase() && !crate::machine::system_drive().starts_with(*letter) && disk.contains('|'),
+            Undo::Image { path, length, head, mark } => {
+                mark.len() == 32
+                    && path.is_absolute()
                     && !path.components().any(|c| matches!(c, std::path::Component::ParentDir))
                     && path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wim"))
                     && *length >= HEAD as u64
@@ -163,13 +203,13 @@ impl Undo {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io("work_left")(e)),
                 _ => Ok(()),
             },
-            Undo::Image { path, length, head } => as_it_was(path, *length, &unhex(head).ok_or(Fail::key("bad_request"))?),
-            Undo::Letter { letter, volume } => {
+            Undo::Image { path, length, head, mark } => as_it_was(path, *length, &unhex(head).ok_or(Fail::key("bad_request"))?, mark),
+            Undo::Letter { letter, disk } => {
                 use windows::Win32::Storage::FileSystem::DeleteVolumeMountPointW;
                 use windows::core::HSTRING;
                 let root = format!("{letter}:\\");
                 // (it can be somebody else's by now)
-                let ours = || crate::machine::volume_of(&root).as_deref() == Some(volume.as_str());
+                let ours = || crate::disks::letter_on(*letter, disk);
                 // SAFETY: a string that lives until the call returns.
                 if !ours() || unsafe { DeleteVolumeMountPointW(&HSTRING::from(root.as_str())) }.is_ok() {
                     return Ok(());
@@ -222,6 +262,10 @@ fn one_by_one(dir: &Path) -> std::io::Result<()> {
 
 /// Files of an install disc are read-only; some file systems then refuse to delete them.
 fn writable(dir: &Path) {
+    // (a link in its place leads somewhere else)
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
+        return;
+    }
     let Ok(list) = std::fs::read_dir(dir) else { return };
     for e in list.flatten() {
         let Ok(m) = e.path().symlink_metadata() else { continue };
@@ -312,6 +356,13 @@ impl Undos {
         self.write(&list)
     }
 
+    /// Is something still to be taken back from this image file? (Then nothing may be added to it.)
+    pub fn waits_for(&self, image: &Undo) -> bool {
+        let name = |u: &Undo| if let Undo::Image { path, .. } = u { Some(path.to_string_lossy().to_lowercase()) } else { None };
+        let mine = name(image);
+        self.list().iter().any(|u| name(&u.1).is_some() && name(&u.1) == mine)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.list().is_empty()
     }
@@ -381,7 +432,7 @@ mod tests {
             Undo::Shadow { id: "{12345678-ABCD-ef01-2345-6789abcdef01}".into() },
             Undo::Task { name: "WinMintSistem".into() },
             Undo::Hive { name: "WINMINT_1a2b".into() },
-            Undo::Letter { letter: 'S', volume: r"\\?\Volume{12345678-abcd-ef01-2345-6789abcdef01}\".into() },
+            Undo::Letter { letter: 'S', disk: "Samsung 990|S5|1000204886016".into() },
         ];
         assert!(yes.iter().all(Undo::lawful));
         let no = [
@@ -396,7 +447,8 @@ mod tests {
             Undo::Task { name: r"Microsoft\Windows\x".into() },
             Undo::Task { name: "WinMint x".into() },
             Undo::Hive { name: "SOFTWARE".into() },
-            Undo::Letter { letter: 'C', volume: "C:".into() },
+            Undo::Letter { letter: crate::machine::system_drive().chars().next().unwrap(), disk: "Samsung 990|S5|1000204886016".into() },
+            Undo::Letter { letter: 'S', disk: "".into() },
         ];
         assert!(!no.iter().any(Undo::lawful));
     }
@@ -464,7 +516,15 @@ mod tests {
         new.extend([7; 3000]);
         std::fs::write(&file, &new).unwrap();
         u.act().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), new, "nothing was begun: the mark is not there");
+        put_mark(&file, "somebody else's").unwrap();
+        u.act().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), new, "somebody else has added to it since");
+        put_mark(&file, u.mark()).unwrap();
+        u.act().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), old);
+        assert!(!mark_of(&file).exists());
+        put_mark(&file, u.mark()).unwrap();
         // another file of that name is left alone, and one that is gone is no trouble
         std::fs::write(&file, b"something else entirely").unwrap();
         u.act().unwrap();
@@ -472,10 +532,10 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         u.act().unwrap();
         // on a disk that is not there now it stays on the list
-        let Undo::Image { length, head, .. } = u else { panic!() };
-        let away = Undo::Image { path: r"\\?\Volume{00000000-0000-0000-0000-000000000000}\a.wim".into(), length, head };
+        let Undo::Image { length, head, mark, .. } = u else { panic!() };
+        let away = Undo::Image { path: r"\\?\Volume{00000000-0000-0000-0000-000000000000}\a.wim".into(), length, head, mark: mark.clone() };
         assert!(away.lawful() && away.act().unwrap_err().is("disk_gone"));
-        for bad in [Undo::Image { path: file.clone(), length: 5, head: hex(&old[..HEAD]) }, Undo::Image { path: dir.join("a.exe"), length: 500, head: hex(&old[..HEAD]) }, Undo::Image { path: file, length: 500, head: hex(&[0; HEAD]) }] {
+        for bad in [Undo::Image { path: file.clone(), length: 5, head: hex(&old[..HEAD]), mark: mark.clone() }, Undo::Image { path: dir.join("a.exe"), length: 500, head: hex(&old[..HEAD]), mark: mark.clone() }, Undo::Image { path: file, length: 500, head: hex(&[0; HEAD]), mark }] {
             assert!(!bad.lawful(), "{bad:?}");
         }
         std::fs::remove_dir_all(dir).unwrap();

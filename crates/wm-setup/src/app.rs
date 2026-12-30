@@ -153,7 +153,7 @@ fn content(d: &Disk) -> String {
     if !named.is_empty() {
         named.join(" · ")
     } else if d.parts.is_empty() {
-        t("Boş disk", "Empty disk").into()
+        if d.blank { t("Boş disk", "Empty disk") } else { t("Windows'un tanıdığı bölüm yok; başka bir sistemin dosyaları olabilir", "No partitions Windows knows; another system's files may be on it") }.into()
     } else {
         tf!("{} bölüm", "{} partitions", d.parts.len())
     }
@@ -337,7 +337,7 @@ impl App {
 
     fn start(&mut self) {
         let (Some(b), Some(d)) = (self.backups.get(self.backup), self.disk.and_then(|i| self.disks.get(i))) else { return };
-        let ask = deploy::Ask { image: b.file.clone(), index: b.point.index, disk: Chosen { number: d.number, mark: d.mark.clone() }, computer: None, drivers: self.added.clone(), check: self.verify && !d.parts.is_empty() };
+        let ask = deploy::Ask { image: b.file.clone(), index: b.point.index, disk: Chosen { number: d.number, mark: d.mark.clone() }, computer: None, drivers: self.added.clone(), check: self.verify && !d.blank };
         (self.page, self.focus, self.percent, self.end, self.asked_stop) = (Page::Working, None, 0.0, None, false);
         self.steps.clear();
         self.lines.clear();
@@ -498,7 +498,9 @@ impl App {
     }
 
     fn backups_page(&mut self, c: &mut Canvas, k: Rect, foot: f32) {
-        Self::head(c, k, t("Hangi yedek kurulsun?", "Which backup?"), t("En yenisi en üstte.", "The newest is at the top."));
+        let own = self.backups.first().is_some_and(|b| b.on_disc) && self.backups.iter().any(|b| !b.on_disc);
+        let order = if own { t("Önce bu diskteki, altında bulunan ötekiler; yeniden eskiye.", "The one on this disc comes first, then the others found; newest first.") } else { t("En yenisi en üstte.", "The newest is at the top.") };
+        Self::head(c, k, t("Hangi yedek kurulsun?", "Which backup?"), order);
         let (x, y, w) = (k.x + 36.0, k.y + 104.0, k.w - 72.0);
         for (n, i) in self.shown(self.backups.len(), 4).enumerate() {
             let r = rect(x, y + n as f32 * 90.0, w, 80.0);
@@ -507,7 +509,7 @@ impl App {
             let b = self.backups[i].clone();
             c.text(rect(r.x + 54.0, r.y + 12.0, r.w - 230.0, 26.0), &b.point.name, 17.0, true, TEXT, At::Left);
             c.text(rect(r.x + r.w - 190.0, r.y + 12.0, 170.0, 26.0), &date(&b.point.date), 13.5, false, MUTED, At::Right);
-            c.text(rect(r.x + 54.0, r.y + 42.0, r.w - 74.0, 24.0), &format!("{} · {} · {}", b.point.windows, b.point.computer, bytes(b.point.bytes)), 13.5, false, MUTED, At::Left);
+            c.text(rect(r.x + 54.0, r.y + 42.0, r.w - 74.0, 24.0), &format!("{} · {} · {} · {}", if b.on_disc { t("Bu diskten", "From this disc").into() } else { b.file.display().to_string() }, b.point.windows, b.point.computer, bytes(b.point.bytes)), 13.5, false, MUTED, At::Left);
         }
         self.bar(c, x + w + 10.0, y, 350.0, self.backups.len(), 4);
         let left = self.button(c, k.x + k.w - 36.0, foot, t("Devam", "Next"), Look::Main, Act::Next);
@@ -586,7 +588,7 @@ impl App {
         }
         self.tick(c, rect(x, k.y + 334.0, w, 50.0), self.sure, t("Bu diskteki her şeyin silineceğini anladım", "I understand that everything on this disk is erased"), Act::Tick);
         // (an empty disk has nothing to lose: the backup shows while it is unpacked whether it is whole)
-        if !d.parts.is_empty() {
+        if !d.blank {
             self.tick(c, rect(x, k.y + 394.0, w, 50.0), self.verify, t("Silmeden önce yedeği baştan sona denetle (daha uzun sürer)", "Check the whole backup before erasing (takes longer)"), Act::Verify);
         }
         let left = self.button(c, k.x + k.w - 36.0, foot, t("Sil ve kur", "Erase and install"), Look::Danger, Act::Start);
@@ -685,7 +687,7 @@ impl App {
         a.backups = vec![point(2, t("Tatilden önce", "Before the holidays"), "2026-12-30T11:05:00", 74), point(1, t("Temiz hâli", "Fresh"), "2026-11-02T20:41:00", 38)];
         let drive = |letter: &str, label: &str, used: u64, size: u64, windows| Some(Drive { letter: letter.into(), label: label.into(), format: "NTFS".into(), removable: false, free: (size - used) << 30, size: size << 30, windows });
         let part = |number, kind, drive| Part { number, kind, size: 1, drive, id: Default::default(), start: 0 };
-        let disk = |number, model: &str, bus, gb: u64, parts| Disk { number, model: model.into(), bus, size: gb << 30, parts, ours: false, mark: model.into(), signature: None };
+        let disk = |number, model: &str, bus, gb: u64, parts: Vec<Part>| Disk { number, model: model.into(), bus, size: gb << 30, blank: parts.is_empty(), parts, ours: false, mark: model.into(), signature: None };
         a.disks = vec![
             disk(20, "Samsung SSD 990 PRO", "NVMe", 931, vec![part(1, Kind::Boot, None), part(3, Kind::Data, drive("C:", "Windows", 412, 930, true))]),
             disk(21, "Kingston A400", "SATA", 447, vec![]),

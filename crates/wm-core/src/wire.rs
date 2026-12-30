@@ -26,7 +26,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 use crate::fail::{Fail, Res, io, os};
 use crate::job::{Control, Ended, Event, Listener, Run, execute};
 use crate::undo::Undos;
-use crate::{backup, care, clean, deploy, peek, points, usb};
+use crate::{backup, care, clean, deploy, peek, points, safe, usb};
 
 /// The word on the command line that makes a WinMint the helper.
 pub const HELPER: &str = "--isci";
@@ -72,13 +72,24 @@ impl Request {
     /// Does the job, here. `tool`: the installer for a disc.
     pub fn run(self, control: Arc<Control>, out: Arc<dyn Listener>, tool: backup::Tool) -> Ended {
         let title = self.title();
+        let not = |e: Fail| {
+            out.hear(Event::End { how: Ended::Failed, text: e.say(), path: None });
+            Ended::Failed
+        };
+        if crate::machine::elevated() {
+            safe::alone();
+        }
+        // (whoever asks, the window's helper or a command line: the list of what to take back is one for all)
+        let mut _only = None;
         let undo = if self.needs_admin() {
+            _only = Only::take();
+            if _only.is_none() {
+                return not(Fail::key("busy"));
+            }
+            safe::empty_temp();
             match Undos::written() {
                 Ok(u) => u,
-                Err(e) => {
-                    out.hear(Event::End { how: Ended::Failed, text: e.say(), path: None });
-                    return Ended::Failed;
-                }
+                Err(e) => return not(e),
             }
         } else {
             Undos::unwritten()
@@ -330,9 +341,9 @@ impl Drop for Only {
 
 /// The life of the helper: `WinMint.exe --isci <name>`. Returns when the window is gone.
 pub fn serve(name: &str, tool: backup::Tool) -> Res<()> {
-    // (nothing that lies beside the program, in Downloads say, may come in here)
-    // SAFETY: a setting of this process.
-    let _ = unsafe { windows::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if crate::machine::elevated() {
+        safe::alone();
+    }
     let exe = std::env::current_exe().map_err(io("helper"))?;
     if !good_name(name) {
         return Err(Fail::key("helper"));
@@ -361,12 +372,7 @@ pub fn serve(name: &str, tool: backup::Tool) -> Res<()> {
                 let control = Arc::new(Control::default());
                 let mine = control.clone();
                 let thread = std::thread::spawn(move || {
-                    match Only::take() {
-                        Some(_only) => {
-                            r.run(mine, out, tool);
-                        }
-                        None => out.hear(Event::End { how: Ended::Failed, text: Fail::key("busy").say(), path: None }),
-                    };
+                    r.run(mine, out, tool);
                 });
                 job = Some((control, thread));
             }
@@ -402,6 +408,24 @@ mod tests {
             assert!(!good_name(bad), "{bad}");
         }
         assert!(serve("WinMint-0123456789abcdef0123456789abcdef", b"").is_err());
+    }
+
+    #[test]
+    fn only_one_job_at_a_time_whoever_asks() {
+        let ask = || {
+            std::thread::spawn(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let tx = Mutex::new(tx);
+                let how = Request::Tidy.run(Arc::default(), Arc::new(move |e: Event| drop(tx.lock().unwrap().send(e))), b"");
+                (how, rx.try_iter().last())
+            })
+            .join()
+            .unwrap()
+        };
+        let one = Only::take().expect("no WinMint is at work here");
+        assert!(matches!(ask(), (Ended::Failed, Some(Event::End { text, .. })) if text == Fail::key("busy").say()));
+        drop(one);
+        assert!(!matches!(ask(), (_, Some(Event::End { text, .. })) if text == Fail::key("busy").say()));
     }
 
     #[test]

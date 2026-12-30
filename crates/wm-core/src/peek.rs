@@ -55,7 +55,11 @@ fn show(a: &Ask, w: &Work, run: &Run) -> Res<()> {
     let later = run.undo.later(Undo::Mounted { dir: at.clone() })?;
     image.mount(&at, false, &Bar(run, 0.0, 100.0))?;
     run.ready(&at);
-    run.note(t("Dosyalar açık. İşiniz bitince Kapat'a basın.", "The files are open. Press Close when you are done."));
+    // (Windows lets the folder be written into and throws that away at the end: a document saved there would be lost)
+    run.note(t(
+        "İstediğiniz dosyayı kopyalayıp başka bir yere yapıştırın. Bu klasörde kaydettikleriniz yedeğe geçmez, kapatınca silinir.",
+        "Copy the files you want to another place. Whatever you save in this folder does not go into the backup and is deleted when you close it.",
+    ));
     while !run.control.stopped() {
         std::thread::sleep(std::time::Duration::from_millis(150));
     }

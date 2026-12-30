@@ -25,9 +25,10 @@ media and keeps Windows in order. Everything happens on your own computer; nothi
 
 > The pictures on this page show a made-up computer; the interface is available in Turkish and English.
 
-> **Before the first release.** Backing up, adding points, restoring, the disc that starts by itself and writing USB drives have
-> been tested in virtual machines, a power cut in the middle of a job included. The test with a complete, running Windows is
-> still to come, so there is nothing to download yet. If you build it yourself, do not let it hold the only copy of anything.
+> **This is the first version.** Adding points, restoring, the disc that starts by itself and writing USB drives have been tested
+> in virtual machines, a power cut in the middle of a job included. Backing up a complete Windows while it runs has not been
+> through such a test yet; it is next. Before you rely on a backup, put it onto a spare disk or into a virtual machine once and
+> see it start, and do not let it be the only copy of anything.
 
 ## Highlights
 
@@ -53,8 +54,6 @@ media and keeps Windows in order. Everything happens on your own computer; nothi
 - **A command line** for scripts and AI agents (`--cli`, JSON Lines). It never erases a disk.
 
 ## Installation
-
-This is how it goes once the first version is out:
 
 **Official binary.** Download `WinMint.exe` from [macik.com.tr](https://macik.com.tr). It is a single file and needs no
 installer. Put it in a folder you can write to (for example the Desktop) so that updates can replace it. It needs the

@@ -29,7 +29,7 @@
   }
   function go() {
     if (!disk || !sure) return;
-    const ask = { image: file.path, index: point.index, disk: { number: disk.number, mark: disk.mark }, computer: computer.trim() || null, drivers: $state.snapshot(drivers), check: check && disk.parts.length > 0 };
+    const ask = { image: file.path, index: point.index, disk: { number: disk.number, mark: disk.mark }, computer: computer.trim() || null, drivers: $state.snapshot(drivers), check: check && !disk.blank };
     onClose();
     void store.start({ job: "deploy", ask });
   }
@@ -55,7 +55,7 @@
     {/if}
   {:else if disk}
     <Erase {disk} bind:sure />
-    {#if disk.parts.length}<Switch checked={check} label={tr("checkFirst")} hint={tr("checkFirstHint")} onchange={(v) => (check = v)} />{/if}
+    {#if !disk.blank}<Switch checked={check} label={tr("checkFirst")} hint={tr("checkFirstHint")} onchange={(v) => (check = v)} />{/if}
     {#if elsewhere}<p class="hint from"><Icon name="info" size={14} />{tr("fromElsewhere")}</p>{/if}
   {/if}
   {#snippet actions()}

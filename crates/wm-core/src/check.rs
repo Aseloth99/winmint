@@ -90,6 +90,10 @@ fn list(f: &mut File, bad: &dyn Fn(std::io::Error) -> Fail) -> Res<Option<List>>
     if parts.is_empty() || parts.iter().any(|p| p.place.at.saturating_add(p.place.packed) > length) {
         return Err(broken());
     }
+    // (a few bytes that say they are terabytes: their table alone would fill the memory)
+    if parts.iter().any(|p| if p.place.flags & PACKED != 0 { table_size(&p.place) > p.place.packed } else { p.place.whole != p.place.packed }) {
+        return Err(broken());
+    }
     parts.sort_unstable_by_key(|p| p.place.at);
     Ok(Some(List { way, parts }))
 }
@@ -353,6 +357,12 @@ impl<'a> Bits<'a> {
         v
     }
 
+    /// Where the bytes begin that are not packed: on the next word, and a whole word further when this one is just over.
+    fn next_word(&mut self) -> usize {
+        self.need(1);
+        self.at - 2 * ((self.have - 1) / 16) as usize
+    }
+
     /// Went on far behind the end: what comes is not a packed chunk.
     fn beyond(&self) -> bool {
         self.at > self.b.len() + 8
@@ -550,9 +560,7 @@ fn lzx(packed: &[u8], out: &mut [u8], l: &mut Lzx, table: &mut [u16]) -> Option<
         let end = at.checked_add(size).filter(|&e| size > 0 && e <= out.len())?;
         if kind == 3 {
             // as it is: from the next word on, with the three last offsets in front
-            b.need(1);
-            let words = (b.have / 16) as usize;
-            let from = b.at - 2 * words;
+            let from = b.next_word();
             let head = packed.get(from..from + 12)?;
             last = [0, 4, 8].map(|i| u32_at(head, i) as usize);
             out[at..end].copy_from_slice(packed.get(from + 12..from + 12 + size)?);
@@ -661,6 +669,56 @@ mod tests {
         // an empty one is fine until it is used
         build(&[0; 8], 15, &mut t).unwrap();
         assert!(symbol(&mut Bits::new(&[1, 2, 3, 4]), 15, &t).is_none());
+    }
+
+    #[test]
+    fn plain_bytes_begin_behind_a_whole_word() {
+        let b = [0u8; 16];
+        for (bits, from) in [(4, 2), (15, 2), (16, 4), (17, 4), (20, 4), (31, 4), (32, 6)] {
+            for ahead in [0, 17, 32] {
+                let mut r = Bits::new(&b);
+                r.need(ahead);
+                (0..bits).for_each(|_| { r.take(1); });
+                assert_eq!(r.next_word(), from, "{bits} bits, {ahead} ahead");
+            }
+        }
+        // a whole chunk as it is: the kind (3), all of it (1), three offsets, the bytes
+        let bytes: Vec<u8> = (0..CHUNK).map(|i| (i * 7 / 3) as u8 & 0x7F).collect();
+        let mut packed = 0b0111_0000_0000_0000u16.to_le_bytes().to_vec();
+        packed.extend([1u32, 1, 1].iter().flat_map(|n| n.to_le_bytes()));
+        packed.extend(&bytes);
+        assert!(chunk(Way::Lzx, &packed, CHUNK, &mut Unpacker::default()) == Some(&bytes[..]));
+    }
+
+    #[test]
+    fn a_few_bytes_that_say_they_are_terabytes_are_no_image() {
+        let mut f = vec![0u8; 208];
+        f[..8].copy_from_slice(b"MSWIM\0\0\0");
+        f[8..12].copy_from_slice(&208u32.to_le_bytes());
+        f[12..16].copy_from_slice(&0x1_0D00u32.to_le_bytes());
+        f[16..20].copy_from_slice(&0x4_0002u32.to_le_bytes());
+        f[20..24].copy_from_slice(&(CHUNK as u32).to_le_bytes());
+        f[40] = 1;
+        f[42] = 1;
+        let entry = |flags: u64, packed: u64, whole: u64| {
+            let mut e = (flags << 56 | packed).to_le_bytes().to_vec();
+            e.extend(208u64.to_le_bytes());
+            e.extend(whole.to_le_bytes());
+            e.extend([1, 0, 1, 0, 0, 0]);
+            e.extend([0u8; 20]);
+            e
+        };
+        let to = std::env::temp_dir().join(format!("wm_huge_{}.wim", std::process::id()));
+        for e in [entry(PACKED.into(), 40, 1 << 50), entry(0, 40, 1 << 50)] {
+            let mut b = f.clone();
+            b[48..56].copy_from_slice(&50u64.to_le_bytes());
+            b[56..64].copy_from_slice(&208u64.to_le_bytes());
+            b[64..72].copy_from_slice(&50u64.to_le_bytes());
+            b.extend(e);
+            std::fs::write(&to, b).unwrap();
+            assert!(whole(&to, &mut |_| true).unwrap_err().is("image_broken"));
+        }
+        std::fs::remove_file(to).unwrap();
     }
 
     #[test]

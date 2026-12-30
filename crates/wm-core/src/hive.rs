@@ -2,7 +2,7 @@
 //! back. Needs administrator rights; keys that belong to the system itself open with the backup privilege.
 use std::path::Path;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE, LUID, NTSTATUS, WIN32_ERROR};
+use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HANDLE, LUID, NTSTATUS, WIN32_ERROR};
 use windows::Win32::Security::{AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, REG_BINARY, REG_DWORD, REG_LATEST_FORMAT, REG_LINK, REG_OPTION_BACKUP_RESTORE, REG_OPTION_OPEN_LINK, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteValueW,
@@ -11,7 +11,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{HSTRING, PWSTR};
 
-use crate::fail::{Fail, Res};
+use crate::fail::{Fail, Res, os};
 use crate::undo::{Later, Undo, Undos};
 
 pub const PREFIX: &str = "WINMINT_";
@@ -88,37 +88,62 @@ fn children(k: &Key) -> Vec<String> {
     }
 }
 
-/// One key right under another. A key that is a link is nobody: in a file from elsewhere it could lead out of it, into
-/// the registry of the Windows that runs.
-fn child(parent: HKEY, name: &str, all: bool) -> Option<Key> {
+/// One key right under another, and whether it is only a link; None = there is none.
+fn reach(parent: HKEY, name: &str, all: bool) -> Res<Option<(Key, bool)>> {
     let mut k = HKEY::default();
     let how = if all { KEY_ALL_ACCESS } else { KEY_READ };
     // SAFETY: strings that live until the calls return; the key is closed with the value.
     unsafe {
         let r = RegOpenKeyExW(parent, &HSTRING::from(name), Some(REG_OPTION_BACKUP_RESTORE.0 | REG_OPTION_OPEN_LINK.0), how, &mut k);
-        let k = (r == ERROR_SUCCESS).then_some(Key(k))?;
+        if r == ERROR_FILE_NOT_FOUND || r == ERROR_PATH_NOT_FOUND {
+            return Ok(None);
+        }
+        said(r).map_err(|e| e.with(name))?;
+        let k = Key(k);
         let mut kind = REG_VALUE_TYPE::default();
         let link = RegQueryValueExW(k.0, windows::core::w!("SymbolicLinkValue"), None, Some(&mut kind), None, None) == ERROR_SUCCESS && kind == REG_LINK;
-        (!link).then_some(k)
+        Ok(Some((k, link)))
     }
+}
+
+/// The same; a key that is a link is nobody: in a file from elsewhere it could lead out of it, into the registry of the
+/// Windows that runs.
+fn child(parent: HKEY, name: &str, all: bool) -> Option<Key> {
+    reach(parent, name, all).ok().flatten().and_then(|(k, link)| (!link).then_some(k))
+}
+
+fn find(parent: HKEY, path: &str, all: bool) -> Res<Option<Key>> {
+    let mut at: Option<Key> = None;
+    for n in path.split('\\').filter(|n| !n.is_empty()) {
+        match reach(at.as_ref().map_or(parent, |k| k.0), n, all)? {
+            Some((k, false)) => at = Some(k),
+            _ => return Ok(None),
+        }
+    }
+    Ok(at)
 }
 
 fn open(parent: HKEY, path: &str, all: bool) -> Option<Key> {
-    let mut names = path.split('\\').filter(|n| !n.is_empty());
-    let mut k = child(parent, names.next()?, all)?;
-    for n in names {
-        k = child(k.0, n, all)?;
-    }
-    Some(k)
+    find(parent, path, all).ok().flatten()
 }
 
-fn delete(parent: HKEY, name: &str) {
-    let Some(k) = open(parent, name, true) else { return };
-    for c in children(&k) {
-        delete(k.0, &c);
+/// With everything under it. What is not there is no trouble; what stays there is: somebody's traces are in it.
+fn delete(parent: HKEY, path: &str) -> Res<()> {
+    let (up, name) = match path.rsplit_once('\\') {
+        None => (None, path),
+        Some((dir, name)) => match find(parent, dir, true)? {
+            None => return Ok(()),
+            up => (up, name),
+        },
+    };
+    let Some((k, link)) = reach(up.as_ref().map_or(parent, |k| k.0), name, true)? else { return Ok(()) };
+    if !link {
+        for c in children(&k) {
+            delete(k.0, &c)?;
+        }
     }
     // SAFETY: an open key without children.
-    unsafe { let _ = NtDeleteKey(k.0); }
+    unsafe { NtDeleteKey(k.0) }.ok().map_err(|e| os("hive_write")(e).with(name))
 }
 
 impl Hive {
@@ -192,17 +217,18 @@ impl Hive {
     }
 
     /// The values of a key; what lies under it stays.
-    pub fn clear_values(&self, path: &str) {
-        let Some(k) = open(HKEY_LOCAL_MACHINE, &self.at(path), true) else { return };
+    pub fn clear_values(&self, path: &str) -> Res<()> {
+        let Some(k) = find(HKEY_LOCAL_MACHINE, &self.at(path), true)? else { return Ok(()) };
         loop {
             let mut name = [0u16; 1024];
             let mut n = name.len() as u32;
             // SAFETY: the buffer's own length; the first value is taken until there is none.
             unsafe {
                 let r = RegEnumValueW(k.0, 0, Some(PWSTR(name.as_mut_ptr())), &mut n, None, None, None, None);
-                if r != ERROR_SUCCESS || RegDeleteValueW(k.0, windows::core::PCWSTR(name.as_ptr())) != ERROR_SUCCESS {
-                    return;
+                if r == ERROR_NO_MORE_ITEMS {
+                    return Ok(());
                 }
+                said(r).and_then(|()| said(RegDeleteValueW(k.0, windows::core::PCWSTR(name.as_ptr())))).map_err(|e| e.with(path))?;
             }
         }
     }
@@ -232,24 +258,24 @@ impl Hive {
         Some(String::from_utf16_lossy(&w))
     }
 
-    pub fn delete_value(&self, path: &str, value: &str) {
-        if let Some(k) = open(HKEY_LOCAL_MACHINE, &self.at(path), true) {
-            // SAFETY: a string that lives until the call returns.
-            unsafe { let _ = RegDeleteValueW(k.0, &HSTRING::from(value)); }
+    pub fn delete_value(&self, path: &str, value: &str) -> Res<()> {
+        let Some(k) = find(HKEY_LOCAL_MACHINE, &self.at(path), true)? else { return Ok(()) };
+        // SAFETY: a string that lives until the call returns.
+        match unsafe { RegDeleteValueW(k.0, &HSTRING::from(value)) } {
+            ERROR_FILE_NOT_FOUND => Ok(()),
+            r => said(r).map_err(|e| e.with(value)),
         }
     }
 
     /// A key with everything under it.
-    pub fn delete(&self, path: &str) {
-        delete(HKEY_LOCAL_MACHINE, &self.at(path));
+    pub fn delete(&self, path: &str) -> Res<()> {
+        delete(HKEY_LOCAL_MACHINE, &self.at(path))
     }
 
-    /// Everything under a key; returns how many there were.
-    pub fn clear(&self, path: &str) -> usize {
-        let Some(k) = open(HKEY_LOCAL_MACHINE, &self.at(path), true) else { return 0 };
-        let all = children(&k);
-        all.iter().for_each(|c| delete(k.0, c));
-        all.len()
+    /// Everything under a key.
+    pub fn clear(&self, path: &str) -> Res<()> {
+        let Some(k) = find(HKEY_LOCAL_MACHINE, &self.at(path), true)? else { return Ok(()) };
+        children(&k).iter().try_for_each(|c| delete(k.0, c))
     }
 
     pub fn children(&self, path: &str) -> Vec<String> {
