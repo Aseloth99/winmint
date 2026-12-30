@@ -116,6 +116,12 @@ test("the mock answers with the shapes the app sends", async () => {
   assert.deepEqual(Object.keys(f.points[0]).sort(), tsFields("Point"));
 });
 
+test("backups are looked for in the folder that is proposed for them, in both languages", () => {
+  const src = read("src-tauri/src/jobs.rs");
+  const own = [...src.match(/const OWN_FOLDERS[^=]*= \[([^\]]+)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  for (const lang of ["tr", "en"]) assert.ok(own.includes(`WinMint ${t(lang, "folderBackups")}`), lang);
+});
+
 test("the catalogue is the core's", () => {
   const list = (src, name) => {
     const at = src.indexOf(`pub const ${name}`);
@@ -293,10 +299,23 @@ test("a clean ISO: the groups become packages, empty names become questions", ()
 });
 
 test("the time that is left is said only when there is something to go by", () => {
-  assert.equal(asks.left(1, 60_000), null);
-  assert.equal(asks.left(50, 5_000), null);
-  assert.equal(asks.left(50, 60_000), 60_000);
-  assert.equal(asks.left(100, 60_000), null);
+  const p = new asks.Pace();
+  assert.equal(p.left(0, 0), null);
+  assert.equal(p.left(1, 60_000), null);
+  assert.equal(p.left(3.5, 61_000), null);
+  // (from 5 on, by what came after the first checks)
+  assert.equal(p.left(5, 70_000), null);
+  assert.equal(p.left(10, 90_000), 360_000);
+  assert.equal(p.left(20, 110_000), 160_000);
+  assert.equal(p.left(40, 130_000), 60_000);
+  // nothing moves: it takes longer, and then nobody knows
+  assert.ok(p.left(40, 150_000) > 60_000);
+  assert.equal(p.left(40, 180_000), null);
+  assert.equal(p.left(100, 200_000), null);
+  // the next job begins anew
+  assert.equal(p.left(2, 9_000), null);
+  assert.equal(p.left(4, 20_000), null);
+  assert.equal(p.left(6, 40_000), 940_000);
 });
 
 // ---------------------------------------------------------------- the windows

@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::fail::{Fail, Res};
+use crate::iso;
+use crate::start::IMAGE_ON_DISC;
 use crate::wim::{Image, Wim};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -161,6 +163,8 @@ pub struct Found {
     pub path: PathBuf,
     pub size: u64,
     pub points: Vec<Point>,
+    /// A disc that starts by itself, not a backup file.
+    pub disc: bool,
 }
 
 /// WinMint's own backups in a folder.
@@ -172,11 +176,40 @@ pub fn in_folder(dir: &Path) -> Vec<Found> {
         .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wim")) && p.is_file())
         .filter_map(|path| {
             let points: Vec<Point> = of(&path).ok()?.into_iter().filter(|p| p.ours).collect();
-            (!points.is_empty()).then(|| Found { size: path.metadata().map(|m| m.len()).unwrap_or(0), path, points })
+            (!points.is_empty()).then(|| Found { size: path.metadata().map(|m| m.len()).unwrap_or(0), path, points, disc: false })
         })
         .collect();
     all.sort_by(|a, b| b.points.last().map(|p| &p.date).cmp(&a.points.last().map(|p| &p.date)));
     all
+}
+
+/// The discs in a folder that WinMint made, with the backup in them. Each is opened once: this is asked again and again.
+pub fn discs_in(dir: &Path) -> Vec<Found> {
+    type Known = Vec<(PathBuf, u64, Option<std::time::SystemTime>, Vec<Point>)>;
+    static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(Vec::new());
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(l) = std::fs::read_dir(dir) else { return Vec::new() };
+    let discs = l.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("iso")) && p.is_file());
+    discs
+        .filter_map(|path| {
+            let m = path.metadata().ok()?;
+            let (size, at) = (m.len(), m.modified().ok());
+            let before = known().iter().find(|k| k.0 == path && k.1 == size && k.2 == at).map(|k| k.3.clone());
+            let points = match before {
+                Some(p) => p,
+                None if iso::name_of(&path).as_deref() != Some(iso::OURS) => return None,
+                None => {
+                    let disc = iso::Disc::open(&path).ok()?;
+                    let p: Vec<Point> = of(&disc.root().join(IMAGE_ON_DISC)).ok()?.into_iter().filter(|p| p.ours).collect();
+                    let mut k = known();
+                    k.retain(|k| k.0 != path);
+                    k.push((path.clone(), size, at, p.clone()));
+                    p
+                }
+            };
+            (!points.is_empty()).then_some(Found { path, size, points, disc: true })
+        })
+        .collect()
 }
 
 #[cfg(test)]

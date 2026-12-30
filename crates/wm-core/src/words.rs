@@ -43,7 +43,7 @@ const SAID: &[(&str, &str, &str)] = &[
     ("boot_missing", "Önyükleme (EFI) bölümü bulunamadı.", "The boot (EFI) partition was not found."),
     ("boot_missing_parts", "Windows'un önyükleme dosyaları eksik, açılır disk hazırlanamıyor.", "Windows' boot files are incomplete; a disc that starts cannot be made."),
     ("boot_write", "Önyükleme kaydı yazılamadı.", "The boot files could not be written."),
-    ("no_restore_point", "Geri yükleme noktası oluşturulamadı. Sistem Koruması kapalı olabilir.", "The restore point could not be made. System Protection may be off."),
+    ("no_restore_point", "Geri yükleme noktası oluşturulamadı. Sistem Koruması bir yönetici tarafından kapatılmış olabilir.", "The restore point could not be made. An administrator may have turned System Protection off."),
     ("no_battery", "Pil raporu oluşturulamadı.", "The battery report could not be made."),
     ("scan_failed", "Tarama yapılamadı. Defender kapalı olabilir.", "The scan did not run. Defender may be off."),
     ("no_drivers", "Bu klasörde sürücü (.inf) yok.", "There are no drivers (.inf) in this folder."),

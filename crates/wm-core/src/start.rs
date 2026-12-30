@@ -37,6 +37,9 @@ fn parts(new: bool) -> Vec<(&'static str, Vec<&'static str>)> {
         (r"efi\boot\bootx64.efi", pick(r"EFI_EX\bootmgfw_EX.efi", r"EFI\bootmgfw.efi")),
         (r"efi\microsoft\boot\bcd", vec![r"DVD\EFI\BCD"]),
         (r"efi\microsoft\boot\efisys.bin", pick(r"DVD_EX\EFI\en-US\efisys_EX.bin", r"DVD\EFI\en-US\efisys.bin")),
+        // (where Secure Boot is on, the newer boot files start nothing without this list of what may start)
+        (r"efi\microsoft\boot\winsipolicy.p7b", vec![r"EFI\winsipolicy.p7b"]),
+        (r"efi\microsoft\boot\boot.stl", vec![r"EFI\boot.stl"]),
     ]
 }
 
@@ -82,6 +85,9 @@ pub fn lay_out(to: &Path) -> Res<()> {
     tree(&boot, to, new_signature())
 }
 
+/// The letters the installer writes with. The recovery environment of the newest Windows has them only slanted.
+pub const LETTERS: &str = "WinMintKur.ttf";
+
 /// What the started system opens instead of its own menu.
 fn launch() -> String {
     format!("[LaunchApps]\r\n%SYSTEMROOT%\\System32\\{TOOL}\r\n")
@@ -125,6 +131,10 @@ pub fn system(from: &Path, tool: &Path, id: &str, to: &Path, work: &Path, run: &
         h.string("Setup", "CmdLine", "winpeshl.exe")?;
     }
     h.close(&run.undo)?;
+    let plain = |windows: &Path| windows.join(r"Fonts\segoeui.ttf");
+    if !plain(&mount.join("Windows")).is_file() && plain(&machine::windows_folder()).is_file() {
+        copy(&plain(&machine::windows_folder()), &system.join(LETTERS))?;
+    }
     if !system.join("wimgapi.dll").is_file() {
         copy(&crate::tools::system("wimgapi.dll"), &system.join("wimgapi.dll"))?;
     }
@@ -147,6 +157,10 @@ mod tests {
         lay_out(&tree_at).unwrap();
         for f in NEEDED {
             assert!(tree_at.join(f).is_file(), "{f}");
+        }
+        // what Windows carries for Secure Boot goes along
+        for f in ["winsipolicy.p7b", "boot.stl"] {
+            assert_eq!(tree_at.join(r"efi\microsoft\boot").join(f).is_file(), Path::new(r"C:\Windows\Boot\EFI").join(f).is_file(), "{f}");
         }
         assert!(tree_at.join(r"boot\fonts\wgl4_boot.ttf").is_file());
         std::fs::create_dir_all(tree_at.join("sources")).unwrap();

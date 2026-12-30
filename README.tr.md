@@ -25,10 +25,9 @@ hazırlar ve Windows'un bakımını yapar. Her şey kendi bilgisayarınızda olu
 
 > Bu sayfadaki görüntülerde uydurma bir bilgisayar var. Arayüz Türkçe ve İngilizcedir.
 
-> **Bu, ilk sürüm.** Nokta ekleme, geri yükleme, kendi başına açılan disk ve USB'ye yazma sanal makinelerde denendi; iş
-> yarıdayken elektriğin kesilmesi de. Tam bir Windows'un çalışırken yedeklenmesi henüz böyle bir denemeden geçmedi; sırada o
-> var. Bir yedeğe güvenmeden önce onu bir kez boş bir diske ya da sanal makineye kurup açıldığını görün ve hiçbir şeyin tek
-> kopyasını ona bırakmayın.
+> **Gerçekten denendi.** Tam bir Windows 11, Defender açıkken ve çalışırken yedeklendi, boş bir diske kuruldu ve açıldı. Kendi
+> başına açılan disk, nokta ekleme, USB'ye yazma ve iş yarıdayken elektriğin kesilmesi de sanal makinelerde denendi. Siz de kendi
+> yedeğinizi ihtiyaç duymadan önce bir kez deneyin ve hiçbir şeyin tek kopyasını ona bırakmayın.
 
 ## Öne çıkanlar
 
@@ -43,6 +42,7 @@ hazırlar ve Windows'un bakımını yapar. Her şey kendi bilgisayarınızda olu
   bırakılabilir.
 - **Soruları yanıtlanmış temiz Windows.** Microsoft'un kendi ISO'su ve sizin yanıtlarınız: dil, saat dilimi, hesap, gizlilik,
   istediğiniz programlar; istemediğiniz uygulamalar olmadan. Kurulum hangi diske kurulacağını yine sorar: ona WinMint karışmaz.
+  Kayıtlı lisansı olmayan bir bilgisayarda ürün anahtarını ve sürümü de sorar.
 - **Güvenilir USB bellek.** Yazılan her dosya bellekten geri okunur: yıpranmış ya da sahte bellek hemen belli olur.
 - **Bakım tek yerde.** Sistem dosyaları, disk denetimi, başlatma onarımı, takılan güncellemeler, güncellemeleri duraklatma,
   programlar, sürücüler, Defender, pil raporu.

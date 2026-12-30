@@ -134,6 +134,10 @@ fn boot_look(w: &str, r: &Run) -> Res<()> {
     Ok(())
 }
 
+fn write_boot(r: &Run, windows: &str, to: &[&str]) -> Res<u32> {
+    crate::deploy::write_boot(r, &["bcdboot.exe".to_string()], Path::new(windows), to, crate::deploy::uefi())
+}
+
 fn boot_repair(w: &str, r: &Run) -> Res<()> {
     let windows = format!("{w}\\Windows");
     let old = safe::own_folder()?.join(format!("BCD-{}", backup::now().replace(':', "")));
@@ -141,7 +145,8 @@ fn boot_repair(w: &str, r: &Run) -> Res<()> {
         if tools::told(r, "bcdedit.exe", &["/export", &old.display().to_string()])? == 0 {
             r.line(tf!("    Eski kayıt saklandı: {}", "    The old entry is kept: {}", old.display()));
         }
-        tools::told(r, "bcdboot.exe", &[&windows, "/f", if crate::deploy::uefi() { "UEFI" } else { "BIOS" }])?
+        // (without a word about the firmware: that one is taken only together with a partition, "invalid parameter" else)
+        write_boot(r, &windows, &[])?
     } else {
         // (another disk's boot partition has no letter: it gets one for the moment)
         let (disk, part) = boot_partition(w)?;
@@ -158,7 +163,7 @@ fn boot_repair(w: &str, r: &Run) -> Res<()> {
         }
         let bcd = format!(r"{letter}:\EFI\Microsoft\Boot\BCD");
         let _ = tools::told(r, "bcdedit.exe", &["/store", &bcd, "/export", &old.display().to_string()])?;
-        tools::told(r, "bcdboot.exe", &[&windows, "/s", &format!("{letter}:"), "/f", "UEFI"])?
+        write_boot(r, &windows, &["/s", &format!("{letter}:"), "/f", "UEFI"])?
     };
     if done != 0 {
         return Err(Fail::code("boot_write", done));
@@ -184,6 +189,12 @@ fn network(r: &Run) -> Res<()> {
 }
 
 fn restore_point(r: &Run) -> Res<()> {
+    // (a new Windows comes with it turned off)
+    let off = machine::reg_dword(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore", "RPSessionInterval").unwrap_or(0) == 0;
+    if off {
+        tools::powershell(r, "Enable-ComputerRestore -Drive ([Environment]::GetFolderPath('Windows').Substring(0,3)) -ErrorAction Stop").map_err(|e| if e == Fail::Stopped { e } else { Fail::key("no_restore_point") })?;
+        r.line(t("    Sistem Koruması kapalıydı, açıldı.", "    System Protection was off; it is on now."));
+    }
     // (Windows makes one a day at most; that limit is lifted for a moment)
     tools::powershell(
         r,

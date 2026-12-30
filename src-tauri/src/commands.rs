@@ -78,7 +78,7 @@ pub async fn backups(state: S<'_>) -> Answer<Vec<points::Found>> {
 pub async fn look_into_backup(path: PathBuf) -> Answer<points::Found> {
     away(move || {
         let points = points::of(&path).map_err(|e| e.say())?;
-        Ok(points::Found { size: path.metadata().map(|m| m.len()).unwrap_or(0), path, points })
+        Ok(points::Found { size: path.metadata().map(|m| m.len()).unwrap_or(0), path, points, disc: false })
     })
     .await?
 }

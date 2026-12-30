@@ -14,6 +14,10 @@
   let extra = $state.raw<Found[]>([]);
   const all = $derived([...extra.filter((e) => !store.found?.some((f) => samePath(f.path, e.path))), ...(store.found ?? [])]);
 
+  function toUsb(path: string) {
+    store.usbIso = path;
+    store.go("usb");
+  }
   async function addFolder() {
     if (await store.cmd<string | null>("pick_folder", { purpose: "backups" })) await store.lookForBackups();
   }
@@ -44,10 +48,10 @@
   {#each all as f (f.path)}
     <section class="card file">
       <header>
-        <span class="fico"><Icon name="archive" size={19} hued /></span>
+        <span class="fico"><Icon name={f.disc ? "disc" : "archive"} size={19} hued /></span>
         <div>
           <h3>{baseName(f.path)}</h3>
-          <small {@attach tip(() => f.path)}>{shortPath(folderOf(f.path), 62)} · {size(f.size, store.lang)} · {f.points.length === 1 ? tr("onePoint") : trf("points", { n: f.points.length })}</small>
+          <small {@attach tip(() => f.path)}>{shortPath(folderOf(f.path), 62)} · {size(f.size, store.lang)} · {f.disc ? tr("makeDisc") : f.points.length === 1 ? tr("onePoint") : trf("points", { n: f.points.length })}</small>
         </div>
         <button class="icon-btn" aria-label={tr("showInFolder")} {@attach tip(() => tr("showInFolder"))} onclick={() => store.cmd("show_file", { path: f.path })}><Icon name="folder" size={15} /></button>
       </header>
@@ -60,8 +64,12 @@
               <small {@attach tip(() => (p.date ? when(p.date, store.lang) : undefined))}>{[ago(p.date, store.lang), p.computer, p.windows, p.bytes ? trf("unpacked", { size: size(p.bytes, store.lang) }) : ""].filter(Boolean).join(" · ")}</small>
               {#if p.leftOut.length > 2}<small>{trf("withoutPersonal", { n: p.leftOut.length })}</small>{/if}
             </div>
-            <button class="btn sm" disabled={store.running} {@attach tip(() => tr("peekTip"))} onclick={() => store.start({ job: "peek", ask: { image: f.path, index: p.index } })}><Icon name="eye" size={14} />{tr("peek")}</button>
-            <button class="btn sm" disabled={store.running} {@attach tip(() => tr("deployTip"))} onclick={() => (chosen = { file: f, point: p })}><Icon name="disk" size={14} />{tr("deploy")}</button>
+            {#if f.disc}
+              <button class="btn sm" disabled={store.running} {@attach tip(() => tr("discTip"))} onclick={() => toUsb(f.path)}><Icon name="usb" size={14} />{tr("jobToUsb")}</button>
+            {:else}
+              <button class="btn sm" disabled={store.running} {@attach tip(() => tr("peekTip"))} onclick={() => store.start({ job: "peek", ask: { image: f.path, index: p.index } })}><Icon name="eye" size={14} />{tr("peek")}</button>
+              <button class="btn sm" disabled={store.running} {@attach tip(() => tr("deployTip"))} onclick={() => (chosen = { file: f, point: p })}><Icon name="disk" size={14} />{tr("deploy")}</button>
+            {/if}
           </li>
         {/each}
       </ol>

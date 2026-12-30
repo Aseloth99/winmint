@@ -121,7 +121,7 @@ fn disks(_: &Context) -> Result<Fields, CliError> {
 fn backups(c: &Context) -> Result<Fields, CliError> {
     let found = match c.text("folder") {
         "" => jobs::backups(&crate::config::Config::open().get("places").as_array().into_iter().flatten().filter_map(|p| p.as_str()).map(PathBuf::from).collect::<Vec<_>>()),
-        f => wm_core::points::in_folder(&path(f)),
+        f => [wm_core::points::in_folder(&path(f)), wm_core::points::discs_in(&path(f))].concat(),
     };
     Ok(Fields::new().with("files", serde_json::to_value(found).unwrap_or_default()))
 }

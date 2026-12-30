@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use wm_core::fail::Fail;
 use wm_core::job::{Control, Ended, Event, StepState};
 use wm_core::wire::{self, Helper, Request};
@@ -272,7 +272,7 @@ pub fn start(app: &AppHandle, state: &Arc<AppState>, window: Option<isize>, requ
             id, job: kind(&request).into(), title: request.title(), steps: vec![], percent: 0.0, asking, running: true, stopping: false, how: None, text: String::new(), path: None, ready: None, ms: 0,
         };
         let keep = match &request {
-            Request::Backup(a) if a.make == backup::Make::Image => Some(a.folder.clone()),
+            Request::Backup(a) => Some(a.folder.clone()),
             _ => None,
         };
         *i = Inner { view: Some(view), began: Some(Instant::now()), keep, ..Inner::default() };
@@ -317,6 +317,10 @@ fn by_helper(app: &AppHandle, state: &Arc<AppState>, window: Option<isize>, requ
         let unasked = cfg!(debug_assertions) && std::env::var_os("WINMINT_UNASKED").is_some();
         let helper = if unasked { Helper::start_unasked(hear) } else { Helper::start(window, english, hear) }.map_err(|e| if e == Fail::Stopped { "uac_no".to_string() } else { e.say() })?;
         *lock(&jobs.held) = Some(Held { helper, number, used: Instant::now() });
+        // (Windows gives the front to the helper, which has no window: some other program's would come up over this one)
+        if let Some(w) = app.get_webview_window(app_shell::window::MAIN).filter(|_| window.is_some() && app_shell::window::visible(app)) {
+            let _ = w.set_focus();
+        }
     }
     {
         let mut i = lock(&jobs.inner);
@@ -386,12 +390,16 @@ fn heard(app: &AppHandle, state: &Arc<AppState>, e: Event) {
     }
 }
 
-/// Every backup in the folders WinMint knows, and at the top of the disks: the newest first.
+/// What WinMint proposes to call the folder for backups, in its languages.
+const OWN_FOLDERS: [&str; 3] = ["WinMint", "WinMint Backups", "WinMint Yedekleri"];
+
+/// Every backup in the folders WinMint knows, at the top of the disks and in its own folders there (a Windows that was
+/// set up anew knows no folder yet): the newest first.
 pub fn backups(places: &[PathBuf]) -> Vec<points::Found> {
     let mut dirs: Vec<PathBuf> = places.to_vec();
     for d in wm_core::machine::drives() {
         dirs.push(format!("{}\\", d.letter).into());
-        dirs.push(format!("{}\\WinMint", d.letter).into());
+        dirs.extend(OWN_FOLDERS.iter().map(|f| PathBuf::from(format!("{}\\{f}", d.letter))));
     }
     let mut seen = Vec::new();
     let mut all: Vec<points::Found> = Vec::new();
@@ -400,6 +408,7 @@ pub fn backups(places: &[PathBuf]) -> Vec<points::Found> {
         if !seen.contains(&key) {
             seen.push(key);
             all.extend(points::in_folder(&d).into_iter().filter(|f| f.points.iter().any(|p| p.ours)));
+            all.extend(points::discs_in(&d));
         }
     }
     let newest = |f: &points::Found| f.points.iter().map(|p| p.date.clone()).max().unwrap_or_default();

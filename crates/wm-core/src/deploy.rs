@@ -264,25 +264,55 @@ fn with_one_of(run: &Run, tools: &[String], args: &[&str]) -> Res<u32> {
     last
 }
 
+/// The word that keeps the boot menu in the language of that Windows: without it `bcdboot` makes it English.
+pub(crate) fn tongue(windows: &Path, language: &str, uefi: bool) -> Option<String> {
+    let good = (2..=12).contains(&language.len()) && language.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    // (the menu's texts are there in all languages; that Windows itself speaks only its own)
+    let own = [r"winload.efi.mui", r"winload.exe.mui"].iter().any(|f| windows.join("System32").join(language).join(f).is_file());
+    (good && own && windows.join(if uefi { r"Boot\EFI" } else { r"Boot\PCAT" }).join(language).is_dir()).then(|| language.to_string())
+}
+
+/// The language a Windows was installed in, asked of itself. (The backup's own record does not have it.)
+fn language_of(windows: &Path, undo: &Undos) -> Res<String> {
+    let same = |a: &Path, b: &Path| a.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches('\\'));
+    if same(windows, &machine::windows_folder()) {
+        return Ok(machine::language());
+    }
+    let h = Hive::load(&windows.join(r"System32\config\SYSTEM"), undo)?;
+    let number = h.string_of(&format!(r"{}\Control\Nls\Language", h.control_set()), "InstallLanguage");
+    h.close(undo)?;
+    Ok(machine::language_named(&number.unwrap_or_default()))
+}
+
+/// Writes the boot files and the entry of `windows`; `to` says where, and for which firmware. 0 = done.
+pub(crate) fn write_boot(run: &Run, tools: &[String], windows: &Path, to: &[&str], uefi: bool) -> Res<u32> {
+    let from = windows.display().to_string();
+    let bare: Vec<&str> = [from.as_str()].into_iter().chain(to.iter().copied()).collect();
+    let tongue = language_of(windows, &run.undo).ok().and_then(|l| tongue(windows, &l, uefi));
+    // (an English menu is better than none)
+    let mut ways: Vec<Vec<&str>> = tongue.iter().map(|l| [&bare[..], &["/l", l]].concat()).collect();
+    ways.push(bare.clone());
+    // Where the firmware knows the certificate of 2023 it may have stopped trusting the older one: the files signed with
+    // the new one first. (Older tools do not know the word, and answer with their whole help.)
+    let new = uefi && knows_2023() && windows.join(r"Boot\EFI_EX\bootmgfw_EX.efi").is_file();
+    let knowing: Vec<String> = tools.iter().filter(|t| new && knows_word(t, "bootex")).cloned().collect();
+    let first = ways.iter().filter(|_| !knowing.is_empty()).map(|w| (&knowing[..], [&w[..], &["/bootex"]].concat()));
+    let mut last = Err(Fail::key("tool_missing"));
+    for (tools, args) in first.chain(ways.iter().map(|w| (tools, w.clone()))) {
+        last = with_one_of(run, tools, &args);
+        if matches!(last, Ok(0) | Err(Fail::Stopped)) {
+            break;
+        }
+    }
+    last
+}
+
 fn boot(w: &Work, run: &Run) -> Res<()> {
     let (root, l) = (w.windows()?, w.letters()?);
     let windows = root.join("Windows");
     let tools = tools_for(&windows, "bcdboot.exe", machine::from_a_disc());
-    let (from, to) = (windows.display().to_string(), format!("{}:", l.boot));
-    let plain = [from.as_str(), "/s", &to, "/f", if w.uefi { "UEFI" } else { "BIOS" }];
-    let new = w.uefi && knows_2023() && windows.join(r"Boot\EFI_EX\bootmgfw_EX.efi").is_file();
-    // (the older tools do not know the word, and answer with their whole help)
-    let knowing: Vec<String> = tools.iter().filter(|t| new && knows_word(t, "bootex")).cloned().collect();
-    if !knowing.is_empty() {
-        let mut args = plain.to_vec();
-        args.push("/bootex");
-        match with_one_of(run, &knowing, &args) {
-            Ok(0) => return Ok(()),
-            Err(Fail::Stopped) => return Err(Fail::Stopped),
-            _ => {}
-        }
-    }
-    match with_one_of(run, &tools, &plain)? {
+    let to = format!("{}:", l.boot);
+    match write_boot(run, &tools, &windows, &["/s", &to, "/f", if w.uefi { "UEFI" } else { "BIOS" }], w.uefi)? {
         0 => Ok(()),
         code => Err(Fail::code("boot_write", code)),
     }
@@ -491,6 +521,23 @@ mod tests {
         for bad in ["", "-a", "a-", "123", "ada pc", "ÇİLEK", "abcdefghijklmnop", "a\"b"] {
             assert!(!good_computer(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_boot_menu_keeps_its_language() {
+        let d = std::env::temp_dir().join(format!("wm_tongue_{}", std::process::id()));
+        for f in [r"Boot\EFI\tr-TR", r"Boot\EFI\de-DE", r"System32\tr-TR"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        assert_eq!(tongue(&d, "tr-TR", true), None);
+        std::fs::write(d.join(r"System32\tr-TR\winload.efi.mui"), "").unwrap();
+        assert_eq!(tongue(&d, "tr-TR", true).as_deref(), Some("tr-TR"));
+        for (l, uefi) in [("tr-TR", false), ("de-DE", true), ("", true), (r"..\EFI\tr-TR", true)] {
+            assert_eq!(tongue(&d, l, uefi), None, "{l}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+        let own = machine::language();
+        assert!(own.len() >= 2 && own.is_ascii(), "{own}");
     }
 
     #[test]

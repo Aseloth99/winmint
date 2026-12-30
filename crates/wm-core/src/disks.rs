@@ -11,7 +11,7 @@ use windows::Win32::Storage::Vhd::{GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES, Get
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
     DISK_GEOMETRY_EX, DRIVE_LAYOUT_INFORMATION_EX, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER,
-    IOCTL_STORAGE_QUERY_PROPERTY, PARTITION_INFORMATION_EX, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY, VOLUME_DISK_EXTENTS,
+    IOCTL_STORAGE_QUERY_PROPERTY, PARTITION_INFORMATION_EX, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty, VOLUME_DISK_EXTENTS,
 };
 use windows::core::{GUID, HSTRING};
 
@@ -189,6 +189,13 @@ fn place(letter: &str) -> Option<(u32, u32)> {
     let a = Device::open(&format!(r"\\.\{letter}"))?.ask(IOCTL_STORAGE_GET_DEVICE_NUMBER, None)?;
     // SAFETY: the answer to this question is this structure.
     on_disk(unsafe { &*(a.as_ptr() as *const STORAGE_DEVICE_NUMBER) })
+}
+
+/// Does this drive's disk have moving parts? (Where Windows does not say: no.)
+pub fn spins(letter: &str) -> bool {
+    let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, ..Default::default() };
+    // DEVICE_SEEK_PENALTY_DESCRIPTOR: its version, its size (12), and then the word itself
+    Device::open(&format!(r"\\.\{letter}")).and_then(|d| d.ask(IOCTL_STORAGE_QUERY_PROPERTY, Some(&q))).is_some_and(|a| a[0] >> 32 == 12 && a[1] & 0xff != 0)
 }
 
 /// Disc drives have numbers of their own: the first of them is 0 like the first disk, and a backup on a disc lies on no

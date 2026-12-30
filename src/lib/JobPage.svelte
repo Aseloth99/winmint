@@ -1,9 +1,15 @@
+<script module lang="ts">
+  import { Pace } from "./asks";
+
+  /** (goes on when the page is left and opened again) */
+  const pace = new Pace();
+</script>
+
 <script lang="ts">
   /** The job: how far it is, its steps, the details for whoever wants them, and at the end what became of it. */
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import type { StepState } from "./api";
-  import { left } from "./asks";
   import { clock, duration, pctText } from "./format";
   import type { Key } from "./i18n";
   import { store } from "./store.svelte";
@@ -16,7 +22,7 @@
     return () => clearInterval(t);
   });
   const ms = $derived(j ? j.ms + (j.running ? Math.max(0, now - store.jobAt) : 0) : 0);
-  const rest = $derived(j?.running && !j.stopping && !j.ready ? left(j.percent, ms) : null);
+  const rest = $derived(j?.running && !j.stopping && !j.ready ? pace.left(j.percent, ms) : null);
   const step = $derived(j?.steps.find((s) => s.state === "running") ?? null);
   const END: Record<"done" | "warned" | "failed" | "stopped", { key: Key; icon: string; tone: string }> = {
     done: { key: "jobDone", icon: "check", tone: "ok" },

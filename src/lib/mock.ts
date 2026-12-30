@@ -76,8 +76,9 @@ export function createMock(search: string): Backend {
     scene === "first"
       ? []
       : [
-          { path: "D:\\Yedekler\\Zeytin-14.wim", size: 64.2 * GB, points: [point(1, say("Kurulumdan sonra", "After setting up"), 64, "10:12", 71), point(3, say("Proje tesliminden önce", "Before the hand-in"), 23, "21:40", 104), point(5, say("Büyük güncellemeden önce", "Before the big update"), 2, "18:05", 112)] },
-          { path: "D:\\Yedekler\\Paylasim.wim", size: 19.6 * GB, points: [point(1, say("Kişisel veri olmadan", "Without personal things"), 12, "14:30", 38, ["wifi", "networks", "bluetooth", "history", "browsers", "passwords", "remote", "chats", "ai", "files", "captures", "temp", "logs"])] },
+          { path: "D:\\Yedekler\\Zeytin-14.wim", size: 64.2 * GB, points: [point(1, say("Kurulumdan sonra", "After setting up"), 64, "10:12", 71), point(3, say("Proje tesliminden önce", "Before the hand-in"), 23, "21:40", 104), point(5, say("Büyük güncellemeden önce", "Before the big update"), 2, "18:05", 112)], disc: false },
+          { path: "D:\\Yedekler\\Paylasim.wim", size: 19.6 * GB, points: [point(1, say("Kişisel veri olmadan", "Without personal things"), 12, "14:30", 38, ["wifi", "networks", "bluetooth", "history", "browsers", "passwords", "remote", "chats", "ai", "files", "captures", "temp", "logs"])], disc: false },
+          { path: "D:\\Yedekler\\Kurtarma.iso", size: 34.9 * GB, points: [point(1, say("Taşınmadan önce", "Before the move"), 41, "09:20", 68)], disc: true },
         ];
   const disks = (usb: boolean): Disk[] =>
     scene === "noDisks"

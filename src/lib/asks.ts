@@ -139,5 +139,22 @@ export const cleanAsk = (p: CleanPrefs, iso: string): CleanAsk => ({
   check: p.check,
 });
 
-/** How long it will still take, in milliseconds; null while there is nothing to go by. */
-export const left = (percent: number, ms: number): number | null => (percent >= 4 && percent < 100 && ms > 15_000 ? (ms * (100 - percent)) / percent : null);
+/** How long it will still take, in milliseconds, by the speed of the last stretch (the steps of a job are not equally
+ *  quick); null while there is nothing to go by. */
+export class Pace {
+  #marks: { percent: number; ms: number }[] = [];
+
+  left(percent: number, ms: number): number | null {
+    const m = this.#marks;
+    if (percent < 4) m.length = 0; // (the checks at the beginning take no time and say nothing)
+    if (percent < 4) return null;
+    if (m.length && (percent < m[m.length - 1].percent || ms < m[0].ms)) m.length = 0; // (another job)
+    if (!m.length || percent >= m[m.length - 1].percent + 1) m.push({ percent, ms });
+    while (m.length > 2 && percent - m[1].percent >= 8) m.shift();
+    const done = percent - m[0].percent;
+    const took = ms - m[0].ms;
+    // (nothing has moved for a good while: whoever guesses now guesses wrong)
+    if (ms - m[m.length - 1].ms > Math.max(30_000, took / 2)) return null;
+    return done >= 2 && percent < 100 && took > 10_000 ? (took * (100 - percent)) / done : null;
+  }
+}

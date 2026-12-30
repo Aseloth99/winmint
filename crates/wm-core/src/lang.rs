@@ -24,6 +24,13 @@ macro_rules! tf {
     };
 }
 
+/// 151204 → "151.204" / "151,204"
+pub fn count(n: usize) -> String {
+    let digits = n.to_string();
+    let point = t(".", ",");
+    digits.char_indices().fold(String::new(), |s, (i, c)| if i > 0 && (digits.len() - i) % 3 == 0 { s + point + &c.to_string() } else { s + &c.to_string() })
+}
+
 /// A size as people read it: "21,4 GB" (tr), "21.4 GB" (en).
 pub fn bytes(n: u64) -> String {
     let n = n as f64;
@@ -40,7 +47,7 @@ pub fn bytes(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::bytes;
+    use super::{bytes, count};
 
     #[test]
     fn sizes_read_well() {
@@ -49,5 +56,12 @@ mod tests {
         assert_eq!(bytes(22_968_129_536), "21,4 GB");
         assert_eq!(bytes(2 << 30), "2 GB");
         assert_eq!(bytes(3 << 40), "3 TB");
+    }
+
+    #[test]
+    fn numbers_read_well() {
+        for (n, s) in [(0, "0"), (999, "999"), (1000, "1.000"), (43_210, "43.210"), (151_204, "151.204"), (1_000_000, "1.000.000")] {
+            assert_eq!(count(n), s);
+        }
     }
 }

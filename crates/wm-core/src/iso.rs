@@ -109,6 +109,38 @@ impl Disc {
     }
 }
 
+/// The name of the discs with a backup.
+pub const OURS: &str = "WINMINT";
+
+/// The name of a disc, read from the file itself: opening a disc through Windows takes a moment, and most are none of ours.
+pub fn name_of(iso: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(iso).ok()?;
+    let mut sector = |n: u32| {
+        let mut b = [0u8; 2048];
+        f.seek(SeekFrom::Start(n as u64 * 2048)).and_then(|_| f.read_exact(&mut b)).ok().map(|_| b)
+    };
+    let number = |b: &[u8; 2048], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    // UDF: the anchor says where the descriptions lie; the one of the volume (6) has its name, the last one is an 8
+    let anchor = sector(256).filter(|b| b[0] == 2)?;
+    for n in 0..(number(&anchor, 16) / 2048).min(64) {
+        let b = sector(number(&anchor, 20).checked_add(n)?)?;
+        match b[0] {
+            6 => {
+                let name = &b[84..212];
+                let used = &name[1..(name[127] as usize).clamp(1, 127)];
+                return Some(match name[0] {
+                    16 => String::from_utf16_lossy(&used.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+                    _ => used.iter().map(|&c| c as char).collect(),
+                });
+            }
+            8 => break,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Where the parts of a new disc come from.
 pub struct Parts<'a> {
     /// The folder (or the opened disc) whose content is the ground.

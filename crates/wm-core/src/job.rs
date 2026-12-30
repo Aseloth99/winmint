@@ -167,6 +167,13 @@ impl Run {
         self.tell_step(&p);
     }
 
+    /// What the step is at right now; it changes all the time, so the details do not keep it.
+    pub fn doing(&self, text: impl Into<String>) {
+        let mut p = self.place();
+        p.note = text.into();
+        self.tell_step(&p);
+    }
+
     /// Something the user should read; the job goes on.
     pub fn warn(&self, text: impl Into<String>) {
         let mut p = self.place();

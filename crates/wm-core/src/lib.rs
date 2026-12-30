@@ -1,4 +1,5 @@
 //! WinMint's work, without a window: Windows images (`wim`), install media (`iso`), and the jobs made of them.
+pub mod ahead;
 pub mod backup;
 pub mod care;
 pub mod check;

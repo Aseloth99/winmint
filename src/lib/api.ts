@@ -149,6 +149,8 @@ export interface Found {
   path: string;
   size: number;
   points: Point[];
+  /** A disc that starts by itself, not a backup file. */
+  disc: boolean;
 }
 export interface IsoInfo {
   path: string;

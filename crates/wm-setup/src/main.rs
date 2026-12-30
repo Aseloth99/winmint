@@ -12,11 +12,11 @@ use app::{Act, App, Do, Page};
 use paint::Canvas;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
-use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient};
+use windows::Win32::Graphics::Gdi::{AddFontResourceExW, FR_PRIVATE, BeginPaint, BitBlt, EndPaint, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_DOWN, VK_ESCAPE, VK_F10, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 struct Window {
     app: App,
@@ -185,6 +185,8 @@ fn run() {
     // SAFETY: the usual life of a window, on this thread.
     unsafe {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // (where the disc brought them along)
+        AddFontResourceExW(&HSTRING::from(wm_core::tools::system(wm_core::start::LETTERS).as_path()), FR_PRIVATE, None);
         let mut app = App::new(false);
         app.look(true);
         WINDOW.with(|x| *x.borrow_mut() = Some(Window { app, canvas: None }));

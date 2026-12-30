@@ -115,6 +115,36 @@ pub fn reg_exists(path: &str) -> bool {
 }
 
 /// Waiting for a restart to finish an update: an image taken now carries the half done update with it.
+/// Is an antivirus at work, of whatever make? (Its library is not there in a recovery environment: asked for by name.)
+pub fn antivirus() -> bool {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+    use windows::core::{s, w};
+    const ANTIVIRUS: u32 = 4;
+    const GOOD: i32 = 0;
+    // SAFETY: the library stays loaded; the signature is wscapi.h's.
+    unsafe {
+        let Some(f) = LoadLibraryExW(w!("wscapi.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().and_then(|l| GetProcAddress(l, s!("WscGetSecurityProviderHealth"))) else { return false };
+        let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(u32, *mut i32) -> i32>(f);
+        let mut health = -1;
+        f(ANTIVIRUS, &mut health) == 0 && health == GOOD
+    }
+}
+
+/// The language Windows was installed in: "tr-TR".
+pub fn language() -> String {
+    language_named(&reg_text(r"SYSTEM\CurrentControlSet\Control\Nls\Language", "InstallLanguage").unwrap_or_default())
+}
+
+/// "041F", as the registry has it, is "tr-TR".
+pub fn language_named(number: &str) -> String {
+    use windows::Win32::Globalization::{LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES};
+    let id = u32::from_str_radix(number.trim(), 16).unwrap_or(0x409);
+    let mut b = [0u16; 85];
+    // SAFETY: the buffer's length is known to the call.
+    let n = unsafe { LCIDToLocaleName(id, Some(&mut b), LOCALE_ALLOW_NEUTRAL_NAMES) };
+    String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
+}
+
 pub fn restart_pending() -> bool {
     reg_exists(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")
 }
@@ -290,6 +320,13 @@ pub fn time_zones() -> Vec<(String, String, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_has_a_name() {
+        assert_eq!(language_named("041F"), "tr-TR");
+        assert_eq!(language_named(" 0409 "), "en-US");
+        assert_eq!(language_named(""), "en-US");
+    }
 
     #[test]
     fn a_computer_is_called_what_its_owner_calls_it() {

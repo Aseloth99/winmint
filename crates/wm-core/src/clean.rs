@@ -94,7 +94,7 @@ fn locale(name: &str, a: &Ask, ui: &str) -> String {
     component(name, &format!("{setup}      <InputLocale>{r}</InputLocale>\r\n      <SystemLocale>{r}</SystemLocale>\r\n      <UILanguage>{ui}</UILanguage>\r\n      <UserLocale>{r}</UserLocale>\r\n", r = escape(&a.region)))
 }
 
-const PREPARE: &str = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\WinMint\\hazirla.ps1";
+const PREPARE: &str = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\\WinMint\\hazirla.ps1";
 const FIRST: &str = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\WinMint\\programlar.ps1";
 
 /// The answer file. `ui`: the language the ISO speaks.
@@ -190,7 +190,9 @@ pub fn prepare_script(a: &Ask) -> String {
             quoted_list(&a.without)
         );
     }
-    s + "Stop-Transcript | Out-Null\r\nexit 0\r\n"
+    // (with programs to install the folder is still needed, and goes after them; after an error the notes stay)
+    let tidy = if a.programs.is_empty() { "if ($Error.Count -eq 0) { Remove-Item 'C:\\WinMint' -Recurse -Force -ErrorAction SilentlyContinue }\r\n" } else { "" };
+    s + "Stop-Transcript | Out-Null\r\n" + tidy + "exit 0\r\n"
 }
 
 /// Runs in a window of its own at the first sign-in.
@@ -469,6 +471,8 @@ mod tests {
         assert_eq!(how, crate::job::Ended::Done, "{:?}", h.0.lock().unwrap());
         let d = iso::Disc::open(&dir.join("WinMint.iso")).unwrap();
         assert_eq!(d.label(), "CCCOMA_X64");
+        assert_eq!(iso::name_of(&dir.join("ms.iso")).as_deref(), Some("CCCOMA_X64"));
+        assert!(crate::points::discs_in(&dir).is_empty(), "a disc of somebody else");
         assert!(d.is_windows_setup());
         assert!(std::fs::read_to_string(d.root().join("autounattend.xml")).unwrap().contains("Ada &amp; Can"));
         assert_eq!(std::fs::read(d.root().join(r"$WinPEDriver$\1\ağ\kart.inf")).unwrap(), b"[Version]");

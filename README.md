@@ -25,10 +25,9 @@ media and keeps Windows in order. Everything happens on your own computer; nothi
 
 > The pictures on this page show a made-up computer; the interface is available in Turkish and English.
 
-> **This is the first version.** Adding points, restoring, the disc that starts by itself and writing USB drives have been tested
-> in virtual machines, a power cut in the middle of a job included. Backing up a complete Windows while it runs has not been
-> through such a test yet; it is next. Before you rely on a backup, put it onto a spare disk or into a virtual machine once and
-> see it start, and do not let it be the only copy of anything.
+> **Tried for real.** A complete Windows 11 was backed up while it ran, with Defender on, put onto an empty disk and started; the
+> disc that starts by itself, adding points, writing USB drives and a power cut in the middle of a job were tested in virtual
+> machines as well. Try your own backup before you need it, and do not let it be the only copy of anything.
 
 ## Highlights
 
@@ -42,7 +41,8 @@ media and keeps Windows in order. Everything happens on your own computer; nothi
 - **Your choice what stays out.** Passwords, browsers, chats, Wi-Fi networks, personal files and more can be left out of a
   backup, one by one.
 - **A clean Windows, already answered.** Microsoft's own ISO plus your answers: language, time zone, account, privacy,
-  the programs you want and without the apps you do not. Setup still asks which disk to use: WinMint never answers that.
+  the programs you want and without the apps you do not. Setup still asks which disk to use: WinMint never answers that. On
+  a computer without a stored licence it also asks for a product key and the edition.
 - **USB drives you can trust.** Every file is read back from the drive after writing; worn or counterfeit drives show at
   once.
 - **Care in one place.** System files, disk check, boot repair, a stuck Windows Update, a pause for updates, programs,

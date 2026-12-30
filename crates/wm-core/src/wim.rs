@@ -75,6 +75,7 @@ const NO_RIGHTS: u32 = 0x30;
 const MSG: u32 = 0x8000 + 0x1476;
 const MSG_PROGRESS: u32 = MSG + 2;
 const MSG_PROCESS: u32 = MSG + 3;
+const MSG_RANGE: u32 = MSG + 5;
 const MSG_COMPRESS: u32 = MSG + 8;
 const MSG_ERROR: u32 = MSG + 9;
 const SAID_OK: u32 = 0;
@@ -100,7 +101,9 @@ impl Pack {
 /// Who listens while a long call runs. Every method may be called from other threads.
 pub trait Watch: Sync {
     fn percent(&self, _done: u32) {}
-    /// Asked for every file and folder of a capture: does it go into the image?
+    /// A capture has been through all the files; from now on it packs them.
+    fn packing(&self) {}
+    /// Asked for every file and folder of a capture (while it packs: for every file once more): does it go into the image?
     fn takes(&self, _path: &str) -> bool {
         true
     }
@@ -121,7 +124,8 @@ pub struct Quiet;
 impl Watch for Quiet {}
 
 unsafe fn text(p: usize) -> String {
-    if p == 0 { String::new() } else { unsafe { PCWSTR(p as *const u16).to_string().unwrap_or_default() } }
+    // (names may hold half a character, which Windows does not mind)
+    if p == 0 { String::new() } else { unsafe { String::from_utf16_lossy(PCWSTR(p as *const u16).as_wide()) } }
 }
 
 /// `user` is a `&&dyn Watch` that lives as long as the registration (`listen`).
@@ -134,6 +138,7 @@ unsafe extern "system" fn heard(msg: u32, w: usize, l: isize, user: *mut c_void)
         }
         match msg {
             MSG_PROGRESS => watch.percent(w as u32),
+            MSG_RANGE => watch.packing(),
             MSG_PROCESS if l != 0 && !watch.takes(&text(w)) => *(l as *mut BOOL) = BOOL(0),
             MSG_COMPRESS if l != 0 && !watch.packs(&text(w)) => *(l as *mut BOOL) = BOOL(0),
             MSG_ERROR if watch.trouble(&text(w), l as u32) => return SAID_SKIP,

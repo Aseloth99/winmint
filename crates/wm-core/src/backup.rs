@@ -2,13 +2,15 @@
 //! that starts by itself. The image is taken of a snapshot, so the computer goes on being used, and nothing of the
 //! running Windows is changed.
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES, MOVEFILE_WRITE_THROUGH, MoveFileExW};
 use windows::core::HSTRING;
 
+use crate::ahead::Ahead;
 use crate::exclude::Exclude;
 use crate::fail::{Fail, Res, io, os};
 use crate::job::{Run, Step, step};
@@ -16,7 +18,7 @@ use crate::lang::{bytes, t};
 use crate::points::{self, Facts};
 use crate::undo::{Later, PART, Undo, WORK};
 use crate::wim::{Pack, Watch, Wim};
-use crate::{iso, machine, safe, shadow, start, tf, traces, winre};
+use crate::{disks, iso, machine, safe, shadow, start, tf, traces, winre};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,11 +140,99 @@ struct Taking<'a> {
     lost: Mutex<Vec<String>>,
     /// A path from nowhere we know: what stays out could not be told from what goes in.
     strange: Mutex<Option<String>>,
+    /// Before the first byte is packed Windows' library goes through all the files once: minutes with an antivirus, in which
+    /// nothing else would be seen. How many it has been through, and when that was told last.
+    seen: Mutex<(usize, Option<Instant>)>,
+    /// The first look is over. (While it packs it asks for every file once more.)
+    packs_now: AtomicBool,
+    ahead: Option<Ahead>,
+    /// The second round, while it packs.
+    again: OnceLock<Ahead>,
+    antivirus: bool,
+    began: Instant,
+    /// How long the packing will take, roughly.
+    packing: Duration,
+    /// What this first look gets of the step's bar.
+    first: OnceLock<f64>,
+}
+
+/// The part of the bar (in hundredths) for the first look at `all` files that goes at the speed of `seen` in `took`.
+fn first_look(all: usize, seen: usize, took: Duration, packing: Duration) -> f64 {
+    let look = took.as_secs_f64() * all as f64 / seen.max(1) as f64;
+    (look / (look + packing.as_secs_f64()).max(1.0) * 100.0).clamp(3.0, 70.0)
+}
+
+impl<'a> Taking<'a> {
+    fn new(run: &'a Run, roots: Vec<String>, out: &'a Exclude, ahead: Option<Ahead>, packing: Duration) -> Taking<'a> {
+        Taking {
+            run,
+            roots,
+            out,
+            cloud: AtomicUsize::new(0),
+            here: Mutex::default(),
+            lost: Mutex::default(),
+            strange: Mutex::default(),
+            seen: Mutex::default(),
+            packs_now: AtomicBool::new(false),
+            ahead,
+            again: OnceLock::new(),
+            antivirus: machine::antivirus(),
+            began: Instant::now(),
+            packing,
+            first: OnceLock::new(),
+        }
+    }
+
+    fn first_look_over(&self) {
+        if !self.packs_now.swap(true, Ordering::Relaxed) {
+            self.run.doing("");
+            if let Some(a) = &self.ahead {
+                self.again.get_or_init(|| a.again());
+            }
+        }
+    }
+
+    fn count(&self, at: &str) {
+        if self.packs_now.load(Ordering::Relaxed) {
+            if let Some(a) = self.again.get() {
+                a.packs(at);
+            }
+            return;
+        }
+        let mut s = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        s.0 += 1;
+        if s.1.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
+            return;
+        }
+        s.1 = Some(Instant::now());
+        let seen = s.0;
+        let Some(all) = self.ahead.as_ref().and_then(Ahead::all) else {
+            return self.run.doing(tf!("Dosyalar gözden geçiriliyor: {}", "Going through the files: {}", crate::lang::count(seen)));
+        };
+        let seen = seen.min(all);
+        let text = tf!("Dosyalar gözden geçiriliyor: {} / {}", "Going through the files: {} of {}", crate::lang::count(seen), crate::lang::count(all));
+        // (the speed of the first seconds says little)
+        let took = self.began.elapsed();
+        if self.first.get().is_none() && took < Duration::from_secs(20) {
+            return self.run.doing(text);
+        }
+        let first = *self.first.get_or_init(|| first_look(all, seen, took, self.packing));
+        self.run.doing(if first < 20.0 || !self.antivirus { text } else { format!("{text} · {}", t("virüsten koruma her birine bakıyor", "the antivirus looks at each")) });
+        self.run.percent(first * seen as f64 / all.max(1) as f64);
+    }
 }
 
 impl Watch for Taking<'_> {
+    fn packing(&self) {
+        self.first_look_over();
+    }
+
     fn percent(&self, done: u32) {
-        self.run.percent(done.into());
+        if done > 0 {
+            self.first_look_over();
+        }
+        let first = self.first.get().copied().unwrap_or(0.0);
+        self.run.percent(first + (100.0 - first) * f64::from(done) / 100.0);
     }
 
     fn takes(&self, path: &str) -> bool {
@@ -153,13 +243,15 @@ impl Watch for Taking<'_> {
         if self.out.has(at) {
             return false;
         }
+        self.count(at);
         if at.len() > 7 && at[..at.char_indices().nth(7).map_or(at.len(), |c| c.0)].eq_ignore_ascii_case(r"\Users\") {
             let a = attributes(path);
             if only_in_the_cloud(a) {
                 self.cloud.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
-            if a & LINK != 0 && a & FOLDER == 0 && cloud_link(path) {
+            // (once: while it packs it asks for every file again)
+            if a & LINK != 0 && a & FOLDER == 0 && !self.packs_now.load(Ordering::Relaxed) && cloud_link(path) {
                 self.here.lock().unwrap_or_else(|e| e.into_inner()).push(at.to_string());
             }
         }
@@ -367,9 +459,11 @@ fn exclude(a: &Ask, w: &Work, run: &Run) -> Exclude {
 }
 
 fn capture(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
-    let out = exclude(a, w, run);
+    let out = Arc::new(exclude(a, w, run));
     let link = w.root.display().to_string();
-    let watch = Taking { run, roots: vec![link, w.device.clone(), w.device.replace(r"\\?\", r"\\.\")], out: &out, cloud: AtomicUsize::new(0), here: Mutex::default(), lost: Mutex::default(), strange: Mutex::default() };
+    let ahead = Ahead::start(PathBuf::from(format!("{}\\", w.device)), out.clone(), disks::spins(&a.source));
+    let packing = Duration::from_secs(machine::to_read(&a.source) / if a.small { 50 << 20 } else { 150 << 20 });
+    let watch = Taking::new(run, vec![link, w.device.clone(), w.device.replace(r"\\?\", r"\\.\")], &out, Some(ahead), packing);
     let temp = w.dir.join("temp");
     let wim = if a.add && a.make == Make::Image { Wim::open_to_change(&w.image, &temp)? } else { Wim::create(&w.image, if a.small { Pack::Small } else { Pack::Fast }, &temp)? };
     // (from the first moment: it holds everything of a Windows)
@@ -517,7 +611,7 @@ fn disc(a: &Ask, w: &mut Work, tool: Tool, run: &Run) -> Res<()> {
     let part = PathBuf::from(format!("{}{PART}", w.target.display()));
     let later = run.undo.later(Undo::File { path: part.clone() })?;
     let _com = iso::Com::start();
-    let parts = iso::Parts { ground: &ground, without: Vec::new(), with: vec![(start::IMAGE_ON_DISC.into(), w.image.clone())], label: "WINMINT".into() };
+    let parts = iso::Parts { ground: &ground, without: Vec::new(), with: vec![(start::IMAGE_ON_DISC.into(), w.image.clone())], label: iso::OURS.into() };
     let sum = iso::write(&parts, &part, &|done, all| {
         run.percent(10.0 + if a.check { 50.0 } else { 90.0 } * done as f64 / all.max(1) as f64);
         !run.control.stopped()
@@ -658,7 +752,7 @@ mod tests {
     fn what_is_left_out_and_what_is_forgiven() {
         let (run, _h) = crate::job::tests::a_run();
         let out = traces::exclude(&["browsers".into()], &["Ada".into()]);
-        let w = Taking { run: &run, roots: vec![r"D:\WinMint_Work\kaynak".into()], out: &out, cloud: AtomicUsize::new(0), here: Mutex::default(), lost: Mutex::default(), strange: Mutex::default() };
+        let w = Taking::new(&run, vec![r"D:\WinMint_Work\kaynak".into()], &out, None, Duration::ZERO);
         assert!(!w.takes(r"D:\WinMint_Work\kaynak\pagefile.sys"));
         assert!(!w.takes(r"D:\WinMint_Work\kaynak\Users\Ada\AppData\Local\Google\Chrome\User Data"));
         assert!(w.takes(r"D:\WinMint_Work\kaynak\Users\Ada\AppData\Local\Google\Chrome"));
@@ -667,6 +761,17 @@ mod tests {
         assert!(!w.trouble(r"D:\WinMint_Work\kaynak\Windows\System32\config\SYSTEM", 5));
         assert_eq!(*w.lost.lock().unwrap(), [r"\users\ada\bozuk.txt"]);
         assert!(!w.packs(r"\Users\Ada\film.MP4") && w.packs(r"\Windows\System32\ntdll.dll") && w.packs(r"\Users\a.zip\b"));
+    }
+
+    #[test]
+    fn the_first_look_gets_the_part_of_the_bar_it_needs() {
+        let s = Duration::from_secs;
+        // 5000 files a second: nothing to speak of
+        assert_eq!(first_look(150_000, 100_000, s(20), s(600)).round(), 5.0);
+        // with an antivirus: as long as the packing
+        assert_eq!(first_look(150_000, 5_000, s(20), s(600)).round(), 50.0);
+        assert_eq!(first_look(150_000, 1, s(20), s(600)), 70.0);
+        assert_eq!(first_look(0, 0, s(20), s(0)), 3.0);
     }
 
     #[test]
