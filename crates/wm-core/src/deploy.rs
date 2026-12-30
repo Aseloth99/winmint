@@ -489,9 +489,13 @@ mod tests {
         let mut d = disk(1, false);
         let drive = machine::Drive { letter: "W:".into(), label: String::new(), format: "NTFS".into(), removable: false, free: 1, size: 1, windows: true };
         d.parts = vec![disks::Part { number: 3, kind: Kind::Data, size: 1, drive: Some(drive), id, start: 1 << 20 }];
-        let b = place_id(&[d], 1, 'W').unwrap();
+        let b = place_id(&[d.clone()], 1, 'W').unwrap();
         assert_eq!(&b[..8], b"DMIO:ID:");
         assert_eq!(b[8..], [0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
+        // an old kind of disk: its signature and the first byte of the partition
+        d.signature = Some(0xa1b2c3d4);
+        assert_eq!(place_id(&[d.clone()], 1, 'W').unwrap(), [0xd4, 0xc3, 0xb2, 0xa1, 0, 0, 0x10, 0, 0, 0, 0, 0]);
+        assert!(place_id(&[d.clone()], 1, 'X').is_none() && place_id(&[d], 2, 'W').is_none());
     }
 
     #[test]
