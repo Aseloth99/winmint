@@ -28,6 +28,8 @@ export interface Tool {
   opens?: string;
   /** Asked before it starts. */
   ask?: Key;
+  /** What stands there while there is nothing to do: another text and Windows' own page. */
+  instead?: (n: Now) => { text: Key; button: Key; opens: string } | null;
   mark?: (n: Now) => Mark | null;
   /** Not for this computer. */
   hidden?: (pc: Pc) => boolean;
@@ -101,7 +103,7 @@ export const CARE: Record<CarePage, Group[]> = {
       title: "groupDefender",
       icon: "shield",
       tools: [
-        { id: "defenderOn", icon: "shield", title: "careDefender", text: "careDefenderText", button: "careTurnOn", care: () => ({ do: "defenderOn" }), mark: (n) => (n.defender ? { key: "markOn", tone: "ok" } : { key: "markOff", tone: "warn" }) },
+        { id: "defenderOn", icon: "shield", title: "careDefender", text: "careDefenderText", button: "careTurnOn", care: () => ({ do: "defenderOn" }), instead: (n) => (n.defender ? { text: "careDefenderOnText", button: "careInWindows", opens: "defender" } : null), mark: (n) => (n.defender ? { key: "markOn", tone: "ok" } : { key: "markOff", tone: "warn" }) },
         { id: "scan", icon: "search", title: "careScan", text: "careScanText", button: "careChooseScan", folder: "scan", care: (folder) => ({ do: "scan", folder }) },
         { id: "security", icon: "external", title: "careSecurity", text: "careSecurityText", button: "open", opens: "security" },
       ],

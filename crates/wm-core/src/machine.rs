@@ -145,8 +145,9 @@ pub fn language_named(number: &str) -> String {
     String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
 }
 
+/// Windows waits for a restart: its parts (CBS) or Windows Update say so, each in a place of its own.
 pub fn restart_pending() -> bool {
-    reg_exists(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")
+    [r"Component Based Servicing\RebootPending", r"WindowsUpdate\Auto Update\RebootRequired"].iter().any(|k| reg_exists(&format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\{k}")))
 }
 
 /// A maker's name as people say it.

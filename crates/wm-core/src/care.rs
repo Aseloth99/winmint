@@ -405,8 +405,8 @@ fn defender_on(r: &Run) -> Res<()> {
          $k=\"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\$($_.Key)\";if((Test-Path $k) -and (Get-ItemProperty $k).Start -eq 4){try{Set-ItemProperty $k -Name Start -Value $_.Value}catch{}}};\
          try{Start-Service WinDefend}catch{};try{Set-MpPreference -DisableRealtimeMonitoring $false}catch{}",
     )?;
-    if machine::reg_dword(r"SYSTEM\CurrentControlSet\Services\WinDefend", "Start") == Some(4) {
-        r.warn(t("Windows hizmeti açtırmadı. Windows Güvenliği'nden açmayı deneyin.", "Windows did not let the service be turned on. Try it in Windows Security."));
+    if !defends(machine::reg_dword) {
+        r.warn(t("Windows açtırmadı. Windows Güvenliği'nden açmayı deneyin.", "Windows did not let it be turned on. Try it in Windows Security."));
     } else {
         r.note(t("Yeniden başlatınca Defender tam olarak çalışır", "Defender is fully back after a restart"));
     }
@@ -500,26 +500,48 @@ pub struct Now {
     pub battery: bool,
 }
 
-pub fn now() -> Now {
+/// (it has a battery, it runs on it just now)
+fn power() -> (bool, bool) {
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     let mut p = SYSTEM_POWER_STATUS::default();
     // SAFETY: a structure of ours.
-    let battery = unsafe { GetSystemPowerStatus(&mut p) }.is_ok() && p.BatteryFlag & 128 == 0 && p.BatteryFlag != 255;
+    let has = unsafe { GetSystemPowerStatus(&mut p) }.is_ok() && p.BatteryFlag & 128 == 0 && p.BatteryFlag != 255;
+    (has, has && p.ACLineStatus == 0)
+}
+
+/// Whether a long job would eat the battery.
+pub fn on_battery() -> bool {
+    power().1
+}
+
+pub fn now() -> Now {
+    let battery = power().0;
     let hibernate = machine::reg_dword(r"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled") != Some(0);
     let end = machine::reg_text(r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings", "PauseUpdatesExpiryTime");
     Now {
         // (both are written the same way, so the later one is the greater text)
         paused_until: end.filter(|e| e.len() == 20 && e.as_str() > utc().as_str()),
         updates_off: machine::reg_dword(r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", "NoAutoUpdate") == Some(1),
-        defender: machine::reg_dword(r"SYSTEM\CurrentControlSet\Services\WinDefend", "Start").is_some_and(|s| s != 4)
-            && machine::reg_dword(r"SOFTWARE\Policies\Microsoft\Windows Defender", "DisableAntiSpyware") != Some(1)
-            && machine::reg_dword(r"SOFTWARE\Microsoft\Windows Defender\Real-Time Protection", "DisableRealtimeMonitoring") != Some(1),
+        defender: defends(machine::reg_dword),
         tamper: machine::reg_dword(r"SOFTWARE\Microsoft\Windows Defender\Features", "TamperProtection").is_some_and(|v| v & 1 == 1),
         fast_start: hibernate && machine::reg_dword(r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled") == Some(1),
         hibernate,
         restart_pending: machine::restart_pending(),
         battery,
     }
+}
+
+/// Whether Defender protects this computer: its service may start, and neither a policy nor its own setting keeps it, or
+/// its real-time protection, off. (A policy for the real-time protection alone leaves the service running: seen on a real
+/// computer, where the page said "on".)
+fn defends(number: impl Fn(&str, &str) -> Option<u32>) -> bool {
+    const POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows Defender";
+    const POLICY_LIVE: &str = r"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection";
+    const LIVE: &str = r"SOFTWARE\Microsoft\Windows Defender\Real-Time Protection";
+    number(r"SYSTEM\CurrentControlSet\Services\WinDefend", "Start").is_some_and(|s| s != 4)
+        && ![(POLICY, "DisableAntiSpyware"), (POLICY, "DisableAntiVirus"), (POLICY_LIVE, "DisableRealtimeMonitoring"), (LIVE, "DisableRealtimeMonitoring")]
+            .iter()
+            .any(|(key, name)| number(key, name) == Some(1))
 }
 
 fn utc() -> String {
@@ -532,6 +554,22 @@ fn utc() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defender_is_off_whichever_way_it_was_turned_off() {
+        let start = (r"SYSTEM\CurrentControlSet\Services\WinDefend", "Start");
+        let says = |set: &[(&str, &str, u32)]| defends(|k, n| set.iter().find(|s| (s.0, s.1) == (k, n)).map(|s| s.2));
+        assert!(says(&[(start.0, start.1, 2)]) && !says(&[(start.0, start.1, 4)]) && !says(&[]), "the service");
+        let policies = r"SOFTWARE\Policies\Microsoft\Windows Defender";
+        for (key, name) in [
+            (policies.to_string(), "DisableAntiSpyware"), (policies.to_string(), "DisableAntiVirus"),
+            (format!(r"{policies}\Real-Time Protection"), "DisableRealtimeMonitoring"),
+            (r"SOFTWARE\Microsoft\Windows Defender\Real-Time Protection".to_string(), "DisableRealtimeMonitoring"),
+        ] {
+            assert!(!says(&[(start.0, start.1, 2), (&key, name, 1)]), "{key} {name}");
+            assert!(says(&[(start.0, start.1, 2), (&key, name, 0)]), "{key} {name}");
+        }
+    }
 
     #[test]
     fn winget_is_understood() {

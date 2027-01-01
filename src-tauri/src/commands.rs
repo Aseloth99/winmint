@@ -182,14 +182,28 @@ pub fn show_file(path: String) -> Answer {
     if p.is_dir() { system::open(&p).map_err(|_| "open_failed".into()) } else { Ok(system::select(&p)) }
 }
 
-/// The details of an earlier job.
+/// Asked every few seconds by the page of a long job.
 #[tauri::command(async)]
-pub fn open_log(state: S, name: String) -> Answer {
-    let p = state.dir.join(LOGS).join(&name);
-    if name.contains(['\\', '/', ':']) || !p.is_file() {
-        return Err("file_gone".into());
+pub fn on_battery() -> bool {
+    wm_core::care::on_battery()
+}
+
+/// The details of an earlier job, for the window to show (they opened in Notepad once).
+#[tauri::command(async)]
+pub fn read_log(state: S, name: String) -> Result<String, String> {
+    log_text(&state.dir.join(LOGS), &name).ok_or_else(|| "file_gone".into())
+}
+
+/// The last half megabyte at most, from the start of a line.
+fn log_text(dir: &Path, name: &str) -> Option<String> {
+    const MOST: usize = 512 * 1024;
+    if name.is_empty() || name.contains(['\\', '/', ':']) {
+        return None;
     }
-    system::open(&p).map_err(|_| "open_failed".into())
+    let all = std::fs::read(dir.join(name)).ok()?;
+    let from = all.len().saturating_sub(MOST);
+    let from = if from == 0 { 0 } else { from + all[from..].iter().position(|b| *b == b'\n').map_or(0, |i| i + 1) };
+    Some(String::from_utf8_lossy(&all[from..]).trim_start_matches('\u{feff}').trim_end().to_string())
 }
 
 #[tauri::command(async)]
@@ -249,5 +263,25 @@ pub fn notice_action(app: AppHandle, state: S, window: WebviewWindow, action: St
         "update" => crate::open_update(&app),
         "folder" => open_folder(path),
         _ => crate::show_window(&app),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_details_of_a_job_are_read_from_its_own_folder_only() {
+        let dir = std::env::temp_dir().join(format!("wm_log_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "\u{feff}ilk ğüş\r\nson\r\n").unwrap();
+        assert_eq!(log_text(&dir, "a.txt").unwrap(), "ilk ğüş\r\nson");
+        std::fs::write(dir.join("b.txt"), "satır\r\n".repeat(200_000) + "son").unwrap();
+        let long = log_text(&dir, "b.txt").unwrap();
+        assert!(long.len() <= 512 * 1024 && long.starts_with("satır\r\n") && long.ends_with("son"));
+        for name in ["", "yok.txt", r"..\a.txt", "../a.txt", r"C:\Windows\win.ini", "a.txt:x"] {
+            assert!(log_text(&dir, name).is_none(), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -40,6 +40,17 @@
   const tight = $derived(!missing && !adding && !!guess && !!target && target.free < guess[1] * 1.1);
   const sameDisk = $derived(!!from && !!target && from.disk !== null && from.disk === target.disk);
 
+  /** Said before the button is pressed: both can spoil a long job. */
+  const restart = $derived(!!store.pc?.now.restartPending && store.source === store.pc.system);
+  let onBattery = $state(false);
+  $effect(() => {
+    if (!store.pc?.now.battery) return;
+    const ask = async () => (onBattery = (await store.cmd<boolean>("on_battery")) ?? false);
+    void ask();
+    const t = setInterval(() => void ask(), 5000);
+    return () => clearInterval(t);
+  });
+
   const MAKE: { id: "image" | "disc"; icon: string; title: Key; text: Key }[] = [
     { id: "image", icon: "archive", title: "makeImage", text: "makeImageHint" },
     { id: "disc", icon: "disc", title: "makeDisc", text: "makeDiscHint" },
@@ -148,6 +159,8 @@
       {/if}
     </dl>
     {#if missing}<p class="note tone-bad"><Icon name="warning" size={14} />{tr(missing)}</p>{:else if tight}<p class="note tone-warn"><Icon name="warning" size={14} />{tr("tight")}</p>{/if}
+    {#if restart}<p class="note tone-warn"><Icon name="power" size={14} />{tr("restartFirst")}</p>{/if}
+    {#if onBattery}<p class="note tone-warn"><Icon name="battery" size={14} />{tr("onBattery")}</p>{/if}
     <button class="btn primary big" disabled={!!missing || store.running} onclick={go}><Icon name={p.make === "disc" ? "disc" : "archive"} size={17} />{tr(p.make === "disc" ? "isoGo" : "backupGo")}</button>
     <p class="hint center">{tr("adminHint")} {tr("sleepHint")}</p>
   </aside>

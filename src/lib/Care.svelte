@@ -35,11 +35,13 @@
   function label(x: Tool): Key {
     if (x.id === "pause" && now.pausedUntil) return "careResume";
     if (x.id === "fastStart") return now.fastStart ? "careTurnOff" : "careTurnOn";
-    return x.button;
+    return x.instead?.(now)?.button ?? x.button;
   }
   const mark = (x: Tool) => x.mark?.(now) ?? null;
+  const opens = (x: Tool) => x.instead?.(now)?.opens ?? x.opens;
   async function press(x: Tool) {
-    if (x.opens) return void store.cmd("open_tool", { id: x.opens });
+    const page = opens(x);
+    if (page) return void store.cmd("open_tool", { id: page });
     if (x.id === "pause") {
       if (now.pausedUntil) return void run({ do: "updatePause", days: 0 });
       days = 30;
@@ -75,15 +77,15 @@
     <div class="tiles">
       {#each g.tools.filter((x) => !x.hidden?.(pc)) as x (x.id)}
         {const m = $derived(mark(x))}
-        {const off = $derived(at !== pc.system && !x.anyWindows && page === "repair" && !x.opens)}
+        {const off = $derived(at !== pc.system && !x.anyWindows && page === "repair" && !opens(x))}
         <article class="card">
           <div class="top">
             <span class="ico"><Icon name={x.icon} size={18} hued /></span>
             <b>{tr(x.title)}</b>
             {#if m}<span class={["badge", m.tone]}>{m.key === "markPaused" && now.pausedUntil ? trf("markPausedUntil", { date: when(now.pausedUntil, store.lang, false) }) : tr(m.key)}</span>{/if}
           </div>
-          <p>{tr(x.text)}</p>
-          <button class="btn sm" disabled={off || (!x.opens && store.running) || (x.id === "defenderOn" && now.defender)} onclick={() => press(x)}>{#if x.opens}<Icon name="external" size={13} />{/if}{tr(label(x))}</button>
+          <p>{tr(x.instead?.(now)?.text ?? x.text)}</p>
+          <button class="btn sm" disabled={off || (!opens(x) && store.running)} onclick={() => press(x)}>{#if opens(x)}<Icon name="external" size={13} />{/if}{tr(label(x))}</button>
         </article>
       {/each}
     </div>

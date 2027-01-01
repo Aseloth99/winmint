@@ -4387,7 +4387,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winmint"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "app-kit",
  "app-shell",
@@ -4430,7 +4430,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wm-core"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "ring",
  "serde",
@@ -4440,7 +4440,7 @@ dependencies = [
 
 [[package]]
 name = "wm-setup"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "windows",
  "wm-core",

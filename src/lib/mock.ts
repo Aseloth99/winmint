@@ -179,6 +179,10 @@ export function createMock(search: string): Backend {
         case "start":
           run(a.request as Request);
           return null;
+        case "on_battery":
+          return trouble;
+        case "read_log":
+          return LINES.join("\r\n");
         case "stop_job":
           if (ticking) clearInterval(ticking);
           if (job) job = { ...job, running: false, how: "stopped", ready: null };

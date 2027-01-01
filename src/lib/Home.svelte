@@ -1,6 +1,7 @@
 <script lang="ts">
   /** "Genel Bakış": this computer, the last backup, what needs a look, the four things one comes for, what was done. */
   import Icon from "./Icon.svelte";
+  import LogDialog from "./LogDialog.svelte";
   import type { Past, Point } from "./api";
   import { ago, daysSince, size, when } from "./format";
   import type { Key } from "./i18n";
@@ -50,6 +51,8 @@
   const PAST_ICON: Record<Past["job"], string> = { backup: "archive", clean: "disc", deploy: "disk", usb: "usb", peek: "eye", care: "wrench", tidy: "eraser" };
   const HOW = { done: "check", warned: "warning", failed: "x", stopped: "stop" } as const;
   const past = $derived(store.app?.past.slice(0, 6) ?? []);
+  /** The earlier job whose details are open. */
+  let detail = $state.raw<Past | null>(null);
   /** What stands under a job: the first line of its answer. */
   const first = (text: string) => text.split("\n")[0];
 </script>
@@ -134,7 +137,7 @@
             <b>{p.title}</b>
             <small class={["one", { bad: p.how === "failed" }]} {@attach tip(() => p.text || undefined)}><Icon name={HOW[p.how]} size={11} /> {ago(p.when, lang)}{p.how === "failed" || p.how === "warned" ? ` · ${first(p.text)}` : ""}</small>
           </div>
-          {#if p.log}<button class="icon-btn sm" aria-label={tr("showDetails")} {@attach tip(() => tr("showDetails"))} onclick={() => store.cmd("open_log", { name: p.log })}><Icon name="list" size={14} /></button>{/if}
+          {#if p.log}<button class="icon-btn sm" aria-label={tr("showDetails")} {@attach tip(() => tr("showDetails"))} aria-haspopup="dialog" onclick={() => (detail = p)}><Icon name="list" size={14} /></button>{/if}
           {#if p.path && p.how !== "failed"}<button class="icon-btn sm" aria-label={tr("showInFolder")} {@attach tip(() => tr("showInFolder"))} onclick={() => store.cmd("show_file", { path: p.path })}><Icon name="folder" size={14} /></button>{/if}
         </div>
       {:else}
@@ -143,6 +146,7 @@
     </div>
   </section>
 </div>
+{#if detail}<LogDialog job={detail} onClose={() => (detail = null)} />{/if}
 
 <style>
   .top {

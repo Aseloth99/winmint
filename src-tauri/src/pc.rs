@@ -80,6 +80,8 @@ pub fn tool(id: &str) -> Option<PathBuf> {
     let system = |name: &str| wm_core::tools::system(name);
     Some(match id {
         "security" => "windowsdefender:".into(),
+        // (its settings: the switch that turns it off is there)
+        "defender" => "windowsdefender://threatsettings".into(),
         "update" => "ms-settings:windowsupdate".into(),
         "recovery" => "ms-settings:recovery".into(),
         "apps" => "ms-settings:appsfeatures".into(),
