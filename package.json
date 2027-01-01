@@ -1,6 +1,6 @@
 {
   "name": "winmint",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Backs up a Windows, puts it on any disk, and makes clean install media",
   "type": "module",
   "private": true,
