@@ -67,6 +67,18 @@ pub async fn disks(usb: bool, file: Option<PathBuf>, index: u32) -> Answer<Vec<V
     away(move || this_pc::disks_for(usb, file.as_deref(), index)).await
 }
 
+/// The Ventoy drives that are plugged in; with `iso`, whether it fits onto them.
+#[tauri::command]
+pub async fn sticks(iso: Option<PathBuf>) -> Answer<Vec<Value>> {
+    away(move || this_pc::sticks(iso.as_deref())).await
+}
+
+/// How the disks are, by what they say of themselves.
+#[tauri::command]
+pub async fn disk_health() -> Answer<Vec<wm_core::health::Health>> {
+    away(wm_core::health::all).await
+}
+
 #[tauri::command]
 pub async fn backups(state: S<'_>) -> Answer<Vec<points::Found>> {
     let places = state.places();

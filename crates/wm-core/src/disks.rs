@@ -86,7 +86,7 @@ const POOL: GUID = GUID::from_u128(0xe75caf8f_f680_4cee_afa3_b001e56efc2d);
 /// Which disks a volume lies on (winioctl.h: IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS).
 const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x0056_0000;
 
-struct Device(HANDLE);
+pub(crate) struct Device(HANDLE);
 
 impl Drop for Device {
     fn drop(&mut self) {
@@ -97,7 +97,7 @@ impl Drop for Device {
 
 impl Device {
     /// Without any access: enough to ask, and allowed to everybody.
-    fn open(path: &str) -> Option<Device> {
+    pub(crate) fn open(path: &str) -> Option<Device> {
         // SAFETY: a string that lives until the call returns.
         unsafe { CreateFileW(&HSTRING::from(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) }.ok().map(Device)
     }
@@ -129,6 +129,26 @@ impl Device {
             let first = &raw const (*i).Anonymous as *const STORAGE_DEPENDENCY_INFO_TYPE_2;
             (0..(*i).NumberEntries as usize).filter_map(|n| (*first.add(n)).HostVolumeName.to_string().ok()).collect()
         }
+    }
+
+    /// It is spun up, or has nothing to spin. (Where Windows does not say: yes.)
+    pub(crate) fn awake(&self) -> bool {
+        let mut on = windows::core::BOOL(1);
+        // SAFETY: an open handle and a place of ours.
+        let said = unsafe { windows::Win32::System::Power::GetDevicePowerState(self.0, &mut on) };
+        !said.as_bool() || on.as_bool()
+    }
+
+    /// The answer to a question that is no structure of Windows' headers, as bytes; as long as it is.
+    pub(crate) fn raw(&self, code: u32, question: &[u8], room: usize) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; room.max(question.len())];
+        out[..question.len()].copy_from_slice(question);
+        let mut n = 0u32;
+        let b = out.as_mut_ptr();
+        // SAFETY: the buffer's own lengths; question and answer share it, as these questions want it.
+        unsafe { DeviceIoControl(self.0, code, (!question.is_empty()).then_some(b as *const _), question.len() as u32, Some(b as *mut _), out.len() as u32, Some(&mut n), None) }.ok()?;
+        out.truncate(n as usize);
+        Some(out)
     }
 
     /// The answer, aligned for the structures it is read as.
@@ -193,9 +213,14 @@ fn place(letter: &str) -> Option<(u32, u32)> {
 
 /// Does this drive's disk have moving parts? (Where Windows does not say: no.)
 pub fn spins(letter: &str) -> bool {
+    Device::open(&format!(r"\\.\{letter}")).is_some_and(|d| turns(&d) == Some(true))
+}
+
+/// None: Windows does not say.
+pub(crate) fn turns(d: &Device) -> Option<bool> {
     let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, ..Default::default() };
     // DEVICE_SEEK_PENALTY_DESCRIPTOR: its version, its size (12), and then the word itself
-    Device::open(&format!(r"\\.\{letter}")).and_then(|d| d.ask(IOCTL_STORAGE_QUERY_PROPERTY, Some(&q))).is_some_and(|a| a[0] >> 32 == 12 && a[1] & 0xff != 0)
+    d.ask(IOCTL_STORAGE_QUERY_PROPERTY, Some(&q)).filter(|a| a[0] >> 32 == 12).map(|a| a[1] & 0xff != 0)
 }
 
 /// Disc drives have numbers of their own: the first of them is 0 like the first disk, and a backup on a disc lies on no
@@ -256,20 +281,27 @@ fn under(device: &str, depth: u32) -> Home {
     if all.is_empty() { Home::Elsewhere } else { Home::On(all) }
 }
 
-/// Links, folders that are disks of their own and `subst` letters are followed to where the file really is.
-pub fn home(path: &Path) -> Home {
+/// Where a file really is, in Windows' own words: `\Device\HarddiskVolume3\Users\Ada`.
+fn nt_path(path: &Path) -> Option<String> {
     let all = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     // SAFETY: a string that lives until the call returns; the handle is closed with the value; the buffer's own length.
-    let nt = unsafe {
-        let Ok(h) = CreateFileW(&HSTRING::from(path), 0, all, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) else { return Home::Unknown };
-        let h = Device(h);
+    unsafe {
+        let h = Device(CreateFileW(&HSTRING::from(path), 0, all, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None).ok()?);
         let mut b = vec![0u16; 33_000];
         let n = GetFinalPathNameByHandleW(h.0, &mut b, VOLUME_NAME_NT) as usize;
-        if n == 0 || n >= b.len() {
-            return Home::Unknown;
-        }
-        String::from_utf16_lossy(&b[..n])
-    };
+        (n > 0 && n < b.len()).then(|| String::from_utf16_lossy(&b[..n]))
+    }
+}
+
+/// Two paths lead to the same volume.
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    let of = |p: &Path| nt_path(p).and_then(|n| device_of(&n).map(str::to_lowercase));
+    of(a).is_some_and(|v| of(b) == Some(v))
+}
+
+/// Links, folders that are disks of their own and `subst` letters are followed to where the file really is.
+pub fn home(path: &Path) -> Home {
+    let Some(nt) = nt_path(path) else { return Home::Unknown };
     device_of(&nt).map_or(Home::Unknown, |d| under(&format!(r"\\?\GLOBALROOT{d}"), 0))
 }
 
@@ -353,6 +385,25 @@ fn kind(e: &PARTITION_INFORMATION_EX) -> (Kind, GUID) {
 }
 
 #[allow(non_upper_case_globals)] // Windows' own names in the patterns
+/// Its maker's words for it, its serial number and how it is connected. Windows remembers them: no disk is woken up for it.
+fn who(d: &Device) -> (String, String, &'static str) {
+    let q = STORAGE_PROPERTY_QUERY::default(); // StorageDeviceProperty, PropertyStandardQuery
+    let Some(a) = d.ask(IOCTL_STORAGE_QUERY_PROPERTY, Some(&q)) else { return Default::default() };
+    // SAFETY: the answer starts with this structure; the offsets are read inside the buffer.
+    let (h, b) = unsafe { (&*(a.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR), std::slice::from_raw_parts(a.as_ptr() as *const u8, a.len() * 8)) };
+    let vendor = text_at(b, h.VendorIdOffset);
+    let product = text_at(b, h.ProductIdOffset);
+    let model = if vendor.is_empty() || product.to_lowercase().starts_with(&vendor.to_lowercase()) || vendor == "NVMe" { product } else { format!("{vendor} {product}") };
+    let bus = match h.BusType {
+        BusTypeNvme => "NVMe",
+        BusTypeSata | BusTypeAta => "SATA",
+        BusTypeUsb => "USB",
+        BusTypeSd | BusTypeMmc => "SD",
+        _ => "",
+    };
+    (model, text_at(b, h.SerialNumberOffset), bus)
+}
+
 fn one(number: u32, drives: &[(Drive, (u32, u32))], ours: Option<&[u32]>) -> Option<Disk> {
     let d = Device::open(&format!(r"\\.\PhysicalDrive{number}"))?;
     let g = d.ask(IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None)?;
@@ -361,23 +412,7 @@ fn one(number: u32, drives: &[(Drive, (u32, u32))], ours: Option<&[u32]>) -> Opt
     if size == 0 {
         return None; // an empty card reader
     }
-    let q = STORAGE_PROPERTY_QUERY::default(); // StorageDeviceProperty, PropertyStandardQuery
-    let (mut model, mut serial, mut bus) = (String::new(), String::new(), "");
-    if let Some(a) = d.ask(IOCTL_STORAGE_QUERY_PROPERTY, Some(&q)) {
-        // SAFETY: the answer starts with this structure; the offsets are read inside the buffer.
-        let (h, b) = unsafe { (&*(a.as_ptr() as *const STORAGE_DEVICE_DESCRIPTOR), std::slice::from_raw_parts(a.as_ptr() as *const u8, a.len() * 8)) };
-        let vendor = text_at(b, h.VendorIdOffset);
-        let product = text_at(b, h.ProductIdOffset);
-        model = if vendor.is_empty() || product.to_lowercase().starts_with(&vendor.to_lowercase()) || vendor == "NVMe" { product } else { format!("{vendor} {product}") };
-        serial = text_at(b, h.SerialNumberOffset);
-        bus = match h.BusType {
-            BusTypeNvme => "NVMe",
-            BusTypeSata | BusTypeAta => "SATA",
-            BusTypeUsb => "USB",
-            BusTypeSd | BusTypeMmc => "SD",
-            _ => "",
-        };
-    }
+    let (model, serial, bus) = who(&d);
     let mut parts = Vec::new();
     let mut table = String::new();
     let mut signature = None;
@@ -406,6 +441,33 @@ fn one(number: u32, drives: &[(Drive, (u32, u32))], ours: Option<&[u32]>) -> Opt
     let mark = format!("{model}|{serial}|{size}|{}", sum.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
     let blank = parts.is_empty() && blank(number);
     Some(Disk { blank, number, model: if model.is_empty() { format!("Disk {number}") } else { model }, bus, size, parts, ours: ours.is_none_or(|l| l.contains(&number)), mark, signature })
+}
+
+/// A disk that is there. `who`: the same disk has the same, whatever its number is today.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct There {
+    pub number: u32,
+    pub who: String,
+    /// Their drives are not looked into.
+    pub letters: Vec<String>,
+}
+
+/// The disks that are awake, and those that are not; nothing here reads from a disk, so none is woken up.
+pub(crate) fn awake() -> (Vec<(Disk, There)>, Vec<There>) {
+    let letters: Vec<(String, u32)> = machine::letters().into_iter().filter_map(|l| place(&l).map(|p| (l, p.0))).collect();
+    let ours = ours();
+    let (mut up, mut asleep) = (Vec::new(), Vec::new());
+    for n in 0..64 {
+        let Some(d) = Device::open(&format!(r"\\.\PhysicalDrive{n}")) else { continue };
+        let (model, serial, _) = who(&d);
+        let there = There { number: n, who: format!("{model}|{serial}"), letters: letters.iter().filter(|l| l.1 == n).map(|l| l.0.clone()).collect() };
+        if d.awake() {
+            up.extend(one(n, &[], ours.as_deref()).map(|d| (d, there)));
+        } else {
+            asleep.push(there);
+        }
+    }
+    (up, asleep)
 }
 
 pub fn list() -> Vec<Disk> {

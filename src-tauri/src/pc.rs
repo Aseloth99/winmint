@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use wm_core::disks::Home;
 use wm_core::fail::Fail;
 use wm_core::points::Point;
-use wm_core::{care, clean, deploy, disks, machine, points, traces, undo, usb};
+use wm_core::{care, clean, deploy, disks, machine, points, traces, undo, usb, ventoy};
 
 /// `Pc` in api.ts.
 pub fn pc() -> Value {
@@ -65,6 +65,31 @@ pub fn disks_for(usb_only: bool, file: Option<&Path>, index: u32) -> Vec<Value> 
             let why = why_not(&d, usb_only, needs, &kept);
             let mut v = serde_json::to_value(&d).unwrap_or_default();
             v["why"] = why.into();
+            v
+        })
+        .collect()
+}
+
+/// The Ventoy drives that are plugged in, and how this disc and each of them go together (`Stick` in api.ts).
+pub fn sticks(iso: Option<&Path>) -> Vec<Value> {
+    let size = iso.map(|i| i.metadata().ok().filter(|m| m.is_file()).map(|m| m.len()));
+    ventoy::sticks()
+        .into_iter()
+        .map(|mut s| {
+            let root = PathBuf::from(format!("{}\\", s.drive.letter));
+            // (a copy that was cut off is thrown away when the next one begins: its room is free)
+            s.drive.free += undo::left_in(&root).iter().map(|f| f.1).sum::<u64>();
+            let mut v = serde_json::to_value(&s).unwrap_or_default();
+            if size == Some(None) {
+                v["fit"] = json!(ventoy::Fit::Gone);
+            }
+            if let (Some(iso), Some(Some(size))) = (iso, size) {
+                let here = disks::same_volume(iso, &root);
+                let old = ventoy::there(iso, &root).1;
+                v["fit"] = json!(ventoy::fit(size, old.as_ref().map(|m| m.len()), &s.drive, here));
+                v["need"] = size.into();
+                v["old"] = old.filter(|_| !here).map(|m| json!({"size": m.len(), "when": m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)})).into();
+            }
             v
         })
         .collect()

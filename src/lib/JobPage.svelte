@@ -9,7 +9,8 @@
   /** The job: how far it is, its steps, the details for whoever wants them, and at the end what became of it. */
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
-  import type { StepState } from "./api";
+  import Ventoy from "./Ventoy.svelte";
+  import type { StepState, Stick } from "./api";
   import { clock, duration, pctText } from "./format";
   import type { Key } from "./i18n";
   import { store } from "./store.svelte";
@@ -32,9 +33,10 @@
   };
   const end = $derived(j?.how ? END[j.how] : null);
   const STEP: Record<StepState, string> = { waiting: "", running: "", done: "check", warned: "warning", failed: "x" };
-  const iso = $derived(!!j?.path && /\.iso$/i.test(j.path));
+  const iso = $derived(j?.job !== "ventoy" && !!j?.path && /\.iso$/i.test(j.path));
+  let sticks = $state.raw<Stick[]>([]);
   const good = $derived(j?.how === "done" || j?.how === "warned");
-  const bootHow = $derived<Key | null>(!good ? null : j?.job === "usb" ? "bootFromUsb" : iso ? "bootFromIso" : null);
+  const bootHow = $derived<Key | null>(!good ? null : j?.job === "usb" ? "bootFromUsb" : j?.job === "ventoy" ? "bootFromVentoy" : !iso ? null : sticks.some((s) => s.fit === "here") ? "bootFromVentoy" : sticks.some((s) => s.fit === "yes" || s.fit === "replacing") ? "bootFromIsoThen" : "bootFromIso");
 
   // ---- the details: asked for only while they are open
   let open = $state(false);
@@ -119,6 +121,8 @@
       </div>
     </div>
   </section>
+
+  {#if iso && good}<Ventoy iso={j.path!} hint bind:found={sticks} />{/if}
 
   {#if j.steps.length}
     <section class="card">

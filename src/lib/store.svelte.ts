@@ -4,7 +4,7 @@
  * for it, the states that arrive meanwhile do not overwrite it. What the computer is like is asked for when the window
  * opens, when it comes to the front again and after every job.
  */
-import type { AppView, BackupPrefs, CleanPrefs, Drive, Found, IsoInfo, JobView, Pc, Request, Settings, Toast } from "./api";
+import type { AppView, BackupPrefs, CleanPrefs, Drive, Found, Health, IsoInfo, JobView, Pc, Request, Settings, Toast } from "./api";
 import { backupPrefs, cleanPrefs } from "./asks";
 import { call, errorKey, onJob, onNotify, onOpenPage, onOpenSettings, onState, type Command } from "./backend";
 import type { CarePage } from "./catalog";
@@ -49,6 +49,8 @@ class Store {
   pc = $state.raw<Pc | null>(null);
   /** null = not looked yet */
   found = $state.raw<Found[] | null>(null);
+  /** null = not asked yet */
+  health = $state.raw<Health[] | null>(null);
   job = $state.raw<JobView | null>(null);
   /** When the job's view arrived (performance.now): the clock goes on between two of them. */
   jobAt = $state(0);
@@ -79,6 +81,7 @@ class Store {
   #toastTimer: ReturnType<typeof setTimeout> | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   #looking = false;
+  #feeling = false;
   #looked = 0;
   /** The page a job was started from: "Tamam" leads back there. */
   #from: Page = "home";
@@ -130,7 +133,11 @@ class Store {
     if (this.#looking) return;
     this.#looking = true;
     try {
-      this.pc = await call<Pc>("pc");
+      // (a hanging disk holds nothing up)
+      const disks = Promise.race([this.lookAtDisks(), new Promise((r) => setTimeout(r, 700))]);
+      const pc = await call<Pc>("pc");
+      await disks;
+      this.pc = pc;
       if (!this.windows.some((d) => d.letter === this.source)) this.source = this.pc.system;
       this.#draft();
       this.found = await call<Found[]>("backups");
@@ -142,6 +149,26 @@ class Store {
       this.#looked = performance.now();
     }
   }
+  /** How the disks are. Asked beside the rest: nothing waits for it. */
+  async lookAtDisks(): Promise<void> {
+    if (this.#feeling) return;
+    this.#feeling = true;
+    this.health = (await call<Health[]>("disk_health").catch(() => null)) ?? this.health;
+    this.#feeling = false;
+  }
+  /** The letters of disks that may fail. */
+  get failing(): string[] {
+    return (this.health ?? []).filter((h) => h.state === "bad").flatMap((h) => h.letters);
+  }
+  /** The Windows on this disk that can be backed up. */
+  windowsOn(h: Health): string | null {
+    return this.windows.find((d) => h.letters.includes(d.letter))?.letter ?? null;
+  }
+  /** The backup page, for this Windows. */
+  backUp(letter: string): void {
+    this.source = letter;
+    this.go("backup");
+  }
   async lookForBackups(): Promise<void> {
     this.found = null;
     this.found = (await this.cmd<Found[]>("backups")) ?? [];
@@ -149,8 +176,8 @@ class Store {
 
   #draft(again = false): void {
     if (!this.pc || !this.settings) return;
-    if (again || !this.backup) this.backup = backupPrefs(this.settings.backup, this.pc, t(this.lang, "folderBackups"));
-    if (again || !this.clean) this.clean = cleanPrefs(this.settings.clean, this.pc, t(this.lang, "folderDiscs"));
+    if (again || !this.backup) this.backup = backupPrefs(this.settings.backup, this.pc, t(this.lang, "folderBackups"), this.failing);
+    if (again || !this.clean) this.clean = cleanPrefs(this.settings.clean, this.pc, t(this.lang, "folderDiscs"), this.failing);
   }
   /** What is chosen on a page is kept a moment after the last change. */
   keep(): void {
@@ -197,6 +224,8 @@ class Store {
       await call("start", { request });
       return true;
     } catch (e) {
+      // (pressed twice: the first one runs)
+      if (errorKey(e) === "busy") return false;
       this.view = this.#from;
       this.job = null;
       this.say("error", errorKey(e));

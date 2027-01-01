@@ -116,6 +116,20 @@ test("the mock answers with the shapes the app sends", async () => {
   assert.deepEqual(Object.keys(f.points[0]).sort(), tsFields("Point"));
 });
 
+test("a Ventoy drive and a disk's health come as the core sends them, and every note has its words", async () => {
+  const [h] = await mock.createMock("").call("disk_health");
+  assert.deepEqual(Object.keys(h).sort(), tsFields("Health"));
+  const [s] = await mock.createMock("ventoy=same").call("sticks", { iso: "D:\\a.iso" });
+  assert.deepEqual(Object.keys(s).sort(), ["drive", "fit", "mark", "model", "need", "number", "old"]);
+  assert.ok(s.old.size > 0 && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(fmt.localTime(s.old.when)));
+  const src = code(core("health"));
+  const keys = new Set([...src.matchAll(/(?:key: |, )"([a-zA-Z]+)"(?:, n:|, \d|, used|, spare|, count)/g)].map((m) => m[1]));
+  assert.ok(keys.size >= 9, [...keys].join());
+  for (const k of keys) for (const lang of ["tr", "en"]) assert.ok(isKey(`health_${k}`) && t(lang, `health_${k}`), `${k} ${lang}`);
+  const fits = code(core("ventoy")).match(/pub enum Fit \{([^}]+)\}/)[1].match(/^\s+([A-Z]\w+),/gm).map((x) => x.trim().slice(0, -1).toLowerCase());
+  for (const f of fits) assert.ok(read("src/lib/api.ts").match(/fit\?: ([^;]+);/)[1].includes(`"${f}"`), f);
+});
+
 test("backups are looked for in the folder that is proposed for them, in both languages", () => {
   const src = read("src-tauri/src/jobs.rs");
   const own = [...src.match(/const OWN_FOLDERS[^=]*= \[([^\]]+)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
@@ -178,7 +192,7 @@ test("every key the page itself uses exists (a dynamic one too)", () => {
   }
   // and no sentence is there for nothing
   const fromRust = app.map(([, s]) => s).join("\n");
-  const idle = Object.keys(dict.en).filter((k) => !used.has(k) && !/^(accent|tr|ex)_/.test(k) && !fromRust.includes(`"${k}"`));
+  const idle = Object.keys(dict.en).filter((k) => !used.has(k) && !/^(accent|tr|ex|health)_/.test(k) && !fromRust.includes(`"${k}"`));
   assert.deepEqual(idle, []);
 });
 

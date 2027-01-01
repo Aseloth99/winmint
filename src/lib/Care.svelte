@@ -1,6 +1,7 @@
 <script lang="ts">
   /** The three pages of care: Windows' own tools as tiles, one button each (catalog.ts CARE). */
   import Dialog from "./Dialog.svelte";
+  import DiskHealth from "./DiskHealth.svelte";
   import Head from "./Head.svelte";
   import Icon from "./Icon.svelte";
   import type { Care } from "./api";
@@ -71,6 +72,7 @@
   </div>
   {#if at !== pc.system}<p class="hint">{tr("careOtherHint")}</p>{/if}
 {/if}
+{#if page === "repair"}<DiskHealth />{/if}
 {#each CARE[page] as g (g.title)}
   <section>
     <h3><Icon name={g.icon} size={15} hued />{tr(g.title)}</h3>

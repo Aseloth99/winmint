@@ -124,10 +124,14 @@ pub fn quit_now(app: &AppHandle) {
         return;
     }
     let (state, h) = (s.inner().clone(), app.clone());
+    if let Some(w) = app.get_webview_window(app_shell::window::MAIN).filter(|_| state.jobs.busy()) {
+        let _ = w.hide();
+    }
     std::thread::spawn(move || {
         // if something does not end (a stuck web view), the process still does
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(8));
+        let patience = Duration::from_secs(8) + if state.jobs.busy() { jobs::OWN_END } else { Duration::ZERO };
+        std::thread::spawn(move || {
+            std::thread::sleep(patience);
             std::process::exit(0);
         });
         state.jobs.end();
@@ -256,6 +260,8 @@ pub fn run() {
             commands::set_autostart,
             commands::pc,
             commands::disks,
+            commands::sticks,
+            commands::disk_health,
             commands::backups,
             commands::look_into_backup,
             commands::guess,

@@ -43,7 +43,7 @@ pub struct StepView {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub id: u64,
-    /// "backup", "clean", "deploy", "usb", "peek", "care", "tidy"
+    /// "backup", "clean", "deploy", "usb", "ventoy", "peek", "care", "tidy"
     pub job: String,
     pub title: String,
     pub steps: Vec<StepView>,
@@ -111,6 +111,7 @@ fn kind(r: &Request) -> &'static str {
         Request::Deploy(_) => "deploy",
         Request::Care(_) => "care",
         Request::Usb(_) => "usb",
+        Request::Ventoy(_) => "ventoy",
         Request::Peek(_) => "peek",
         Request::Tidy => "tidy",
     }
@@ -184,12 +185,15 @@ impl Jobs {
         }
     }
 
-    /// The app ends: the helper takes back what it has to and goes by itself when its pipes close.
+    /// The app ends: the helper takes back what it has to and goes by itself when its pipes close. A job in this process
+    /// would end with it, in the middle of things: it is waited for until it has taken back its own.
     pub fn end(&self) {
-        if let Some(c) = &lock(&self.inner).control {
-            c.stop();
-        }
+        let here = lock(&self.inner).control.as_ref().inspect(|c| c.stop()).is_some();
         lock(&self.held).take();
+        let began = Instant::now();
+        while here && self.busy() && began.elapsed() < OWN_END {
+            std::thread::sleep(Duration::from_millis(40));
+        }
     }
 
     fn hear(&self, e: Event) -> Option<(View, Option<PathBuf>, Vec<String>)> {
@@ -256,6 +260,9 @@ impl Jobs {
 }
 
 pub const LOGS: &str = "logs";
+
+/// How long the end of the app waits for a job of its own (a slow USB drive finishes what it is writing first).
+pub const OWN_END: Duration = Duration::from_secs(20);
 
 /// Starts a job. Waits while Windows asks the user for permission: not for the window's own thread.
 pub fn start(app: &AppHandle, state: &Arc<AppState>, window: Option<isize>, request: Request) -> Result<(), String> {
@@ -487,6 +494,7 @@ mod tests {
             (r#"{"job":"care","ask":{"do":"driversSave","folder":"D:\\x"}}"#, "care"),
             (r#"{"job":"peek","ask":{"image":"D:\\y.wim","index":2}}"#, "peek"),
             (r#"{"job":"usb","ask":{"iso":"D:\\y.iso","disk":{"number":3,"mark":"m"}}}"#, "usb"),
+            (r#"{"job":"ventoy","ask":{"iso":"D:\\y.iso","stick":{"number":3,"mark":"m"},"same":"replace"}}"#, "ventoy"),
             (r#"{"job":"deploy","ask":{"image":"D:\\y.wim","index":1,"disk":{"number":3,"mark":"m"},"computer":null,"drivers":[]}}"#, "deploy"),
             (r#"{"job":"backup","ask":{"source":"C:","folder":"D:\\Yedek","file":"a","make":"disc","add":false,"name":"a","small":true,"check":true,"recovery":true,"leaveOut":["wifi"],"setup":null}}"#, "backup"),
             (r#"{"job":"clean","ask":{"iso":"D:\\w.iso","folder":"D:\\","file":"a","region":"tr-TR","timeZone":"Turkey Standard Time","account":"Ayşe","computer":null,"oldComputer":true,"privacy":true,"noEncryption":false,"without":[],"programs":["7zip.7zip"],"drivers":[],"check":true}}"#, "clean"),

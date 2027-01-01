@@ -6,7 +6,8 @@
   import Head from "./Head.svelte";
   import Icon from "./Icon.svelte";
   import PathField from "./PathField.svelte";
-  import type { Disk } from "./api";
+  import Ventoy from "./Ventoy.svelte";
+  import type { Disk, Stick } from "./api";
   import { ago, baseName, samePath } from "./format";
   import { store } from "./store.svelte";
   import { tr } from "./tr";
@@ -14,9 +15,12 @@
   let disk = $state.raw<Disk | null>(null);
   let asking = $state(false);
   let sure = $state(false);
+  let sticks = $state.raw<Stick[]>([]);
+  /** What is chosen to be erased has Ventoy on it. */
+  const ventoy = $derived(!!disk && sticks.some((s) => s.number === disk!.number));
   /** The discs that were made here, the newest first, each once. */
   const recent = $derived.by(() => {
-    const all = (store.app?.past ?? []).filter((x) => x.path && /\.iso$/i.test(x.path) && (x.how === "done" || x.how === "warned"));
+    const all = (store.app?.past ?? []).filter((x) => x.job !== "ventoy" && x.path && /\.iso$/i.test(x.path) && (x.how === "done" || x.how === "warned"));
     return all.filter((x, i) => all.findIndex((y) => samePath(y.path!, x.path!)) === i).slice(0, 4);
   });
   async function pick() {
@@ -44,9 +48,11 @@
   {/if}
   <p class="hint">{tr("usbIsoText")}</p>
 </section>
+<Ventoy iso={store.usbIso} bind:found={sticks} />
 <section class="card">
   <h3 class="card-title"><Icon name="usb" size={15} hued />{tr("usbDisk")}</h3>
   <DiskPick usb file={store.usbIso || null} value={disk} onchange={(d) => (disk = d)} />
+  {#if ventoy}<p class="note tone-warn"><Icon name="warning" size={14} />{tr("ventoyErase")}</p>{/if}
   <p class="hint">{tr("eraseWarn")} {tr("usbHint")}</p>
 </section>
 <div class="go">
@@ -56,6 +62,7 @@
 
 {#if asking && disk}
   <Dialog title={tr("sureTitle")} icon="usb" size="wide" backdropCloses={false} onClose={() => (asking = false)}>
+    {#if ventoy}<p class="note tone-warn"><Icon name="warning" size={14} />{tr("ventoyErase")}</p>{/if}
     <Erase {disk} bind:sure />
     {#snippet actions()}
       <button class="btn" onclick={() => (asking = false)}>{tr("cancel")}</button>

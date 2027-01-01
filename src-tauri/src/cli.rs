@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use wm_core::care::Care;
 use wm_core::job::{Control, Ended, Event};
 use wm_core::wire::Request;
-use wm_core::{backup, clean, machine, traces};
+use wm_core::{backup, clean, machine, traces, ventoy};
 
 use crate::cli_io::{self, App, CliError, Command, Context, Fields, Opt};
 use crate::jobs::{self, TOOL};
@@ -115,7 +115,27 @@ fn info(_: &Context) -> Result<Fields, CliError> {
 }
 
 fn disks(_: &Context) -> Result<Fields, CliError> {
-    Ok(Fields::new().with("disks", pc::disks_for(false, None, 0)))
+    Ok(Fields::new().with("disks", pc::disks_for(false, None, 0)).with("health", json!(wm_core::health::all())))
+}
+
+fn copy_to_ventoy(c: &Context) -> Result<Fields, CliError> {
+    let iso = folder(c, "iso", "--iso")?;
+    let want = c.text("drive").trim_end_matches(['\\', ':']).to_uppercase();
+    let all: Vec<_> = ventoy::sticks().into_iter().filter(|s| want.is_empty() || s.drive.letter.trim_end_matches(':') == want).collect();
+    let [stick] = &all[..] else {
+        return Err(match all.len() {
+            0 => CliError::job("no_ventoy", "No Ventoy drive is plugged in (or not at this letter)."),
+            _ => CliError::usage("missing_option", format!("There is more than one Ventoy drive: say which with --drive ({}).", all.iter().map(|s| s.drive.letter.as_str()).collect::<Vec<_>>().join(", "))),
+        });
+    };
+    let same = match (c.flag("replace"), c.flag("replace_first"), c.flag("both")) {
+        (false, false, false) => ventoy::Same::Ask,
+        (true, false, false) => ventoy::Same::Replace,
+        (_, true, false) => ventoy::Same::ReplaceFirst,
+        (false, false, true) => ventoy::Same::Both,
+        _ => return Err(CliError::usage("invalid_value", "--both excludes --replace and --replace-first.")),
+    };
+    run(c, Request::Ventoy(ventoy::Ask { iso, stick: wm_core::disks::Chosen { number: stick.number, mark: stick.mark.clone() }, same }))
 }
 
 fn backups(c: &Context) -> Result<Fields, CliError> {
@@ -251,6 +271,18 @@ warned (it finished, but a note is worth reading), notes[]. ";
         result: "See help. Needs no administrator rights. The disk question of Windows Setup is never answered by it.",
         ..Command::new("clean-iso", "Make a Windows install ISO that asks as little as possible, out of Microsoft's own.", clean_iso)
     };
+    let ventoy = Command {
+        options: vec![
+            Opt::text("--iso", "FILE", "The ISO. Needed."),
+            Opt::text("--drive", "LETTER", "Which Ventoy drive, where more than one is plugged in, for example E."),
+            Opt::flag("--replace", "A file of the same name on it gives way once the new one is copied and checked. Without one of these three nothing is copied then."),
+            Opt::flag("--replace-first", "The same, and where there is no room for both, the old one is erased before the new one is copied."),
+            Opt::flag("--both", "A file of the same name stays; the new one gets a number."),
+        ],
+        examples: vec![format!("{p} --cli ventoy --iso \"D:\\Discs\\Mine.iso\"")],
+        result: "See help. Erases nothing else, needs no administrator rights, and reads the copy back.",
+        ..Command::new("ventoy", "Copy an ISO onto a Ventoy drive.", copy_to_ventoy)
+    };
     let care = Command {
         arguments: "<job>",
         arguments_help: "files (system files), disk (check the disk), boot-look, boot (repair the boot files), recovery, network, restore-point, clean-old, update-reset, update-pause, programs, store, drivers-save, drivers-add, \
@@ -273,7 +305,7 @@ defender-on, scan, fast-start-on, fast-start-off, battery.",
         description: "Backs up a Windows, makes discs that start a computer, and looks after Windows.",
         commands: vec![
             Command { result: "computer (model, windows, drives[], now: what is on or off), administrator.", ..Command::new("info", "What this computer is and how its Windows stands.", info) },
-            Command { result: "disks[] (number, model, bus, size, parts[], ours = Windows runs from it).", ..Command::new("disks", "The disks of this computer.", disks) },
+            Command { result: "disks[] (number, model, bus, size, parts[], ours = Windows runs from it); health[] (number, letters[], state = good/warn/bad/unknown, notes[], temp in °C, used = per cent of its life, hours, written in bytes): only the disks that say something of themselves.", ..Command::new("disks", "The disks of this computer, and how they are.", disks) },
             Command {
                 options: vec![Opt::text("--folder", "FOLDER", "Only this folder. Default: the folders the window knows and the top of every disk.")],
                 result: "files[] (path, size, points[]: index, name, date, computer, windows, bytes, leftOut[]).",
@@ -281,6 +313,7 @@ defender-on, scan, fast-start-on, fast-start-off, battery.",
             },
             backup,
             clean,
+            ventoy,
             care,
         ],
         notes: vec![
@@ -321,7 +354,7 @@ mod tests {
     fn wrong_options_end_before_anything_happens() {
         for args in [
             &["backup"][..], &["backup", "--folder", "D:\\"], &["backup", "--folder", "D:\\", "--file", "a/b"], &["backup", "--folder", "D:\\", "--file", "a", "--leave-out", "yok"], &["care"], &["care", "erase"],
-            &["care", "drivers-add"], &["care", "update-pause", "--days", "900"], &["clean-iso", "--iso", "x.iso"], &["deploy"], &["usb"],
+            &["care", "drivers-add"], &["care", "update-pause", "--days", "900"], &["clean-iso", "--iso", "x.iso"], &["ventoy"], &["deploy"], &["usb"],
         ] {
             let (code, lines) = cli(args);
             assert_eq!((code, lines.len()), (2, 1), "{args:?} {lines:?}");

@@ -139,13 +139,26 @@ fn as_it_was(path: &Path, length: u64, head: &[u8], mark: &str) -> Res<()> {
 /// Throws away files another run was cut off at, where no list knows them (a job without administrator rights keeps
 /// its list in memory). One that is being written now cannot be opened alone.
 pub fn sweep(folder: &Path) {
+    for (p, _) in left_in(folder) {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
+/// What `sweep` would throw away, and how much room each takes.
+pub fn left_in(folder: &Path) -> Vec<(PathBuf, u64)> {
     use std::os::windows::fs::OpenOptionsExt;
+    let mut all = Vec::new();
     for p in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()) {
-        let ours = last_name(&p).strip_suffix(PART).is_some_and(|n| n.ends_with(".wim") || n.ends_with(".iso"));
-        if ours && p.symlink_metadata().is_ok_and(|m| m.is_file()) && std::fs::OpenOptions::new().read(true).share_mode(0).open(&p).is_ok() {
-            let _ = std::fs::remove_file(&p);
+        let ours = last_name(&p).strip_suffix(PART).map(str::to_ascii_lowercase).is_some_and(|n| n.ends_with(".wim") || n.ends_with(".iso"));
+        if ours
+            && let Ok(m) = p.symlink_metadata()
+            && m.is_file()
+            && std::fs::OpenOptions::new().read(true).share_mode(0).open(&p).is_ok()
+        {
+            all.push((p, m.len()));
         }
     }
+    all
 }
 
 fn last_name(p: &Path) -> String {
@@ -303,6 +316,11 @@ impl Undos {
         let left = read(&file);
         let next = AtomicU64::new(left.len() as u64 + 1);
         Ok(Undos { file: Some(file), list: Mutex::new(left.into_iter().zip(1..).map(|(u, i)| (i, u)).collect()), next })
+    }
+
+    /// What could not be taken back is tried again when WinMint is opened next.
+    pub fn is_written(&self) -> bool {
+        self.file.is_some()
     }
 
     fn list(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Undo)>> {

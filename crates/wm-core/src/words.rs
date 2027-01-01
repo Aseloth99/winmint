@@ -29,6 +29,8 @@ const SAID: &[(&str, &str, &str)] = &[
     ("disk_full", "Diskte yer yetmiyor.", "There is not enough room on the disk."),
     ("disk_gone", "Seçilen disk artık takılı değil.", "The chosen disk is no longer connected."),
     ("disk_changed", "Seçilen disk değişmiş. Güvenlik için hiçbir şey yapılmadı, diski yeniden seçin.", "The chosen disk has changed. Nothing was done, to be safe; choose the disk again."),
+    ("name_there", "Bellekte bu adda bir dosya zaten var.", "There is a file of this name on the drive already."),
+    ("name_busy", "Bellekteki eski dosya değiştirilemiyor. Açıksa ya da Windows'ta sanal sürücü olarak takılıysa kapatıp yeniden deneyin.", "The old file on the drive cannot be replaced. If it is open, or mounted as a virtual drive in Windows, close it and try again."),
     ("copy_broken", "Diske yazılan dosya bozuk çıktı. USB bellek arızalı olabilir.", "The file came out damaged on the disk. The USB drive may be faulty."),
     ("shadow", "Windows'un anlık kopyası alınamadı. Birim Gölge Kopyası hizmeti kapalı olabilir.", "Windows' snapshot could not be taken. The Volume Shadow Copy service may be off."),
     ("hive_open", "Kayıt defteri dosyası açılamadı.", "A registry file could not be opened."),

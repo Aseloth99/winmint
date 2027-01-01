@@ -18,15 +18,18 @@ export function fileFrom(name: string, or: string): string {
 }
 
 /** The disk with the most room that Windows does not run from; else the one with the most room. */
-export function bestDrive(pc: Pc): Drive | null {
-  const all = pc.drives.filter((d) => d.format !== "FAT32" && d.format !== "FAT");
+/** `failing`: the letters on disks that may fail: nothing is kept there unless there is nowhere else. */
+export function bestDrive(pc: Pc, failing: string[] = []): Drive | null {
+  const big = pc.drives.filter((d) => d.format !== "FAT32" && d.format !== "FAT");
+  const sound = big.filter((d) => !failing.includes(d.letter));
+  const all = sound.length ? sound : big;
   const others = all.filter((d) => d.letter !== pc.system);
   const most = (l: Drive[]) => l.reduce<Drive | null>((a, d) => (!a || d.free > a.free ? d : a), null);
   return most(others) ?? most(all);
 }
 
-export function backupPrefs(kept: Partial<BackupPrefs>, pc: Pc, word: string): BackupPrefs {
-  const drive = bestDrive(pc);
+export function backupPrefs(kept: Partial<BackupPrefs>, pc: Pc, word: string, failing: string[] = []): BackupPrefs {
+  const drive = bestDrive(pc, failing);
   const folder = text(kept.folder);
   return {
     folder: folder && pc.drives.some((d) => d.letter === driveOf(folder)) ? folder : drive ? join(`${drive.letter}\\`, `WinMint ${word}`) : "",
@@ -90,8 +93,8 @@ export const backupAsk = (p: BackupPrefs, source: string, name: string, there: F
   setup: null,
 });
 
-export function cleanPrefs(kept: Partial<CleanPrefs>, pc: Pc, word: string): CleanPrefs {
-  const drive = bestDrive(pc);
+export function cleanPrefs(kept: Partial<CleanPrefs>, pc: Pc, word: string, failing: string[] = []): CleanPrefs {
+  const drive = bestDrive(pc, failing);
   const folder = text(kept.folder);
   return {
     folder: folder && pc.drives.some((d) => d.letter === driveOf(folder)) ? folder : drive ? join(`${drive.letter}\\`, `WinMint ${word}`) : "",

@@ -201,11 +201,16 @@ pub struct Drive {
     pub windows: bool,
 }
 
+/// The letters that are taken: "C:", "D:"
+pub(crate) fn letters() -> Vec<String> {
+    // SAFETY: a plain call.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:", (b'A' + i) as char)).collect()
+}
+
 /// The disks that are there and ready (no network, no discs).
 pub fn drives() -> Vec<Drive> {
-    // SAFETY: plain calls with buffers of ours.
-    let mask = unsafe { GetLogicalDrives() };
-    (0..26u8).filter(|i| mask & (1 << i) != 0).filter_map(|i| drive(&format!("{}:", (b'A' + i) as char))).collect()
+    letters().iter().filter_map(|l| drive(l)).collect()
 }
 
 pub fn drive(letter: &str) -> Option<Drive> {
@@ -231,6 +236,14 @@ pub fn drive(letter: &str) -> Option<Drive> {
             windows: Path::new(&format!("{letter}\\Windows\\System32\\config\\SYSTEM")).exists() || Path::new(&format!("{letter}\\Windows\\System32\\ntoskrnl.exe")).exists(),
         })
     }
+}
+
+/// The name of a volume; `root` ends in a backslash and needs no letter.
+pub fn label_of(root: &Path) -> Option<String> {
+    let mut label = [0u16; 64];
+    // SAFETY: a buffer of ours.
+    unsafe { GetVolumeInformationW(&HSTRING::from(root), Some(&mut label), None, None, None, None) }.ok()?;
+    Some(String::from_utf16_lossy(&label[..label.iter().position(|&c| c == 0).unwrap_or(0)]))
 }
 
 /// `\\?\Volume{…}\` of a folder or drive root (`C:\`).

@@ -26,7 +26,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 use crate::fail::{Fail, Res, io, os};
 use crate::job::{Control, Ended, Event, Listener, Run, execute};
 use crate::undo::Undos;
-use crate::{backup, care, clean, deploy, peek, points, safe, usb};
+use crate::{backup, care, clean, deploy, peek, points, safe, usb, ventoy};
 
 /// The word on the command line that makes a WinMint the helper.
 pub const HELPER: &str = "--isci";
@@ -39,6 +39,7 @@ pub enum Request {
     Deploy(deploy::Ask),
     Care(care::Care),
     Usb(usb::Ask),
+    Ventoy(ventoy::Ask),
     Peek(peek::Ask),
     /// Only takes back what an interrupted job left.
     Tidy,
@@ -47,7 +48,7 @@ pub enum Request {
 impl Request {
     pub fn needs_admin(&self) -> bool {
         match self {
-            Request::Clean(_) => false,
+            Request::Clean(_) | Request::Ventoy(_) => false,
             Request::Care(c) => c.needs_admin(),
             _ => true,
         }
@@ -64,6 +65,7 @@ impl Request {
             Request::Deploy(_) => t("Yedeği diske kurma", "Putting the backup on a disk").into(),
             Request::Care(c) => c.title().into(),
             Request::Usb(_) => t("USB belleğe yazma", "Writing the USB drive").into(),
+            Request::Ventoy(_) => t("Ventoy belleğine kopyalama", "Copying to the Ventoy drive").into(),
             Request::Peek(_) => t("Yedeğin içine bakma", "Looking into the backup").into(),
             Request::Tidy => t("Yarım kalan işi toparlama", "Tidying up").into(),
         }
@@ -108,6 +110,7 @@ impl Request {
             }
             Request::Care(c) => execute(&title, care::steps(&c), &mut care::State(c), &run),
             Request::Usb(a) => execute(&title, usb::steps(), &mut usb::State::new(a), &run),
+            Request::Ventoy(a) => execute(&title, ventoy::steps(), &mut ventoy::State::new(a), &run),
             Request::Peek(a) => execute(&title, peek::steps(), &mut peek::State::new(a), &run),
             Request::Tidy => execute(&title, Vec::new(), &mut (), &run),
         }

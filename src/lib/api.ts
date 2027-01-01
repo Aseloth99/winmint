@@ -132,6 +132,33 @@ export interface Disk {
   /** Why it cannot be chosen, in words. */
   why: string | null;
 }
+/** A Ventoy drive (ventoy.rs Stick), and how the asked disc goes with it. */
+export interface Stick extends Chosen {
+  model: string;
+  drive: Omit<Drive, "read" | "disk">;
+  /** Missing while no disc is chosen. */
+  fit?: "yes" | "replacing" | "no" | "fat" | "here" | "gone";
+  /** How big the disc is. */
+  need?: number;
+  /** A file of the same name that is there already; `when` in milliseconds. */
+  old?: { size: number; when: number } | null;
+}
+/** What a disk says of itself (health.rs). */
+export interface Health {
+  number: number;
+  model: string;
+  bus: string;
+  size: number;
+  letters: string[];
+  state: "good" | "warn" | "bad" | "unknown";
+  notes: { key: "failing" | "readOnly" | "unreliable" | "spare" | "worn" | "aging" | "errors" | "sectors" | "hot"; n: number; state: "warn" | "bad" }[];
+  asleep: boolean;
+  temp: number | null;
+  /** Of its life, in per cent. */
+  used: number | null;
+  hours: number | null;
+  written: number | null;
+}
 export interface Point {
   index: number;
   name: string;
@@ -203,6 +230,7 @@ export type Request =
   | { job: "clean"; ask: CleanAsk }
   | { job: "deploy"; ask: { image: string; index: number; disk: Chosen; computer: string | null; drivers: string[]; check: boolean } }
   | { job: "usb"; ask: { iso: string; disk: Chosen } }
+  | { job: "ventoy"; ask: { iso: string; stick: Chosen; same: "ask" | "replace" | "replaceFirst" | "both" } }
   | { job: "peek"; ask: { image: string; index: number } }
   | { job: "care"; ask: Care }
   | { job: "tidy" };

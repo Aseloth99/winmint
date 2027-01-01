@@ -38,6 +38,7 @@
   });
   const missing = $derived(backupMissing(p, name, target, adding ? 0 : (guess?.[0] ?? 0)));
   const tight = $derived(!missing && !adding && !!guess && !!target && target.free < guess[1] * 1.1);
+  const failing = $derived(!!target && store.failing.includes(target.letter));
   const sameDisk = $derived(!!from && !!target && from.disk !== null && from.disk === target.disk);
 
   /** Said before the button is pressed: both can spoil a long job. */
@@ -159,6 +160,7 @@
       {/if}
     </dl>
     {#if missing}<p class="note tone-bad"><Icon name="warning" size={14} />{tr(missing)}</p>{:else if tight}<p class="note tone-warn"><Icon name="warning" size={14} />{tr("tight")}</p>{/if}
+    {#if failing}<p class="note tone-bad"><Icon name="warning" size={14} />{trf("targetFailing", { drive: target!.letter })}</p>{/if}
     {#if restart}<p class="note tone-warn"><Icon name="power" size={14} />{tr("restartFirst")}</p>{/if}
     {#if onBattery}<p class="note tone-warn"><Icon name="battery" size={14} />{tr("onBattery")}</p>{/if}
     <button class="btn primary big" disabled={!!missing || store.running} onclick={go}><Icon name={p.make === "disc" ? "disc" : "archive"} size={17} />{tr(p.make === "disc" ? "isoGo" : "backupGo")}</button>

@@ -56,6 +56,11 @@ export function parseWhen(text: string): Date | null {
   return /^\d{4}-\d\d-\d\dT/.test(text) && !Number.isNaN(d.getTime()) ? d : null;
 }
 
+/** A moment (milliseconds) as the clock on the wall says it, the way the app writes times. */
+export function localTime(ms: number): string {
+  return new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+}
+
 /** "30 Aralık 2026, 11:05" */
 export function when(text: string, lang: Lang, time = true): string {
   const d = parseWhen(text);

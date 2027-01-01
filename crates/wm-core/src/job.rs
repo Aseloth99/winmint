@@ -296,7 +296,12 @@ pub fn execute<S>(title: &str, steps: Vec<Step<S>>, state: &mut S, run: &Run) ->
         None => (Ended::Done, String::new()),
     };
     if left > 0 {
-        text = format!("{text} {}", t("Bazı parçalar geri alınamadı; WinMint'i yeniden açınca tekrar denenecek.", "Some parts could not be taken back; WinMint tries again when it is opened next."));
+        let what = if run.undo.is_written() {
+            t("Bazı parçalar geri alınamadı; WinMint'i yeniden açınca tekrar denenecek.", "Some parts could not be taken back; WinMint tries again when it is opened next.")
+        } else {
+            t("Yarım kalan dosya silinemedi. Adı “.winmint” ile biter, kendiniz silebilirsiniz.", "The unfinished file could not be removed. Its name ends in “.winmint”; you can delete it yourself.")
+        };
+        text = format!("{text} {what}");
     }
     if failed.is_none() {
         run.percent(100.0);

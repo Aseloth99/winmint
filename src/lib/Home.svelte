@@ -32,6 +32,16 @@
     const out: Look[] = [];
     const n = pc.now;
     if (pc.left && !store.running) out.push({ icon: "warning", tone: "bad", title: tr("leftTitle"), text: tr("leftText"), go: () => void store.start({ job: "tidy" }), label: "leftGo" });
+    for (const h of store.health ?? []) {
+      const drives = h.letters.join(", ");
+      const win = store.windowsOn(h);
+      // (only a disk with a Windows on it can be backed up here; the files of another one have to be copied)
+      const bad = drives ? trf(win ? "healthLookText" : "healthLookCopy", { drives }) : tr("healthCopy");
+      // (being warm passes by itself, and a few old reading errors are no news every day)
+      const note = h.notes.find((x) => x.key !== "hot" && x.key !== "errors");
+      if (h.state === "bad") out.push({ icon: "heart", tone: "bad", title: trf("healthLook", { name: h.model }), text: bad, go: () => (win ? store.backUp(win) : store.go("repair")), label: win ? "navBackup" : "look" });
+      else if (note) out.push({ icon: "heart", tone: "warn", title: trf("healthLookWarn", { name: h.model }), text: trf(`health_${note.key}`, { n: note.n }), go: () => store.go("repair"), label: "look" });
+    }
     if (n.restartPending) out.push({ icon: "power", tone: "warn", title: tr("restartTitle"), text: tr("restartText") });
     if (!n.defender) out.push({ icon: "shield", tone: "warn", title: tr("defenderTitle"), text: tr("defenderText"), go: () => store.go("security"), label: "look" });
     if (n.pausedUntil) out.push({ icon: "pause", tone: "info", title: tr("pausedTitle"), text: trf("pausedText", { date: when(n.pausedUntil, lang, false) }), go: () => store.go("update"), label: "look" });
@@ -48,7 +58,7 @@
     { icon: "sparkle", title: "goClean", text: "goCleanText", page: "clean" },
     { icon: "wrench", title: "goRepair", text: "goRepairText", page: "repair" },
   ];
-  const PAST_ICON: Record<Past["job"], string> = { backup: "archive", clean: "disc", deploy: "disk", usb: "usb", peek: "eye", care: "wrench", tidy: "eraser" };
+  const PAST_ICON: Record<Past["job"], string> = { backup: "archive", clean: "disc", deploy: "disk", usb: "usb", ventoy: "usb", peek: "eye", care: "wrench", tidy: "eraser" };
   const HOW = { done: "check", warned: "warning", failed: "x", stopped: "stop" } as const;
   const past = $derived(store.app?.past.slice(0, 6) ?? []);
   /** The earlier job whose details are open. */

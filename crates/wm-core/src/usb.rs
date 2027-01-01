@@ -128,18 +128,29 @@ fn erase(a: &Ask, w: &mut Work, run: &Run) -> Res<()> {
     Ok(())
 }
 
+pub(crate) fn open(f: &Path) -> Res<std::fs::File> {
+    std::fs::File::open(f).map_err(|e| io("file_read")(e).with(f.display()))
+}
+
 /// Copies, and says what was read.
-fn copy(from: &Path, to: &Path, seen: &mut dyn FnMut(u64) -> Res<()>) -> Res<Vec<u8>> {
+pub(crate) fn copy(f: &mut std::fs::File, from: &Path, to: &Path, seen: &mut dyn FnMut(u64) -> Res<()>) -> Res<Vec<u8>> {
     if let Some(d) = to.parent() {
         std::fs::create_dir_all(d).map_err(io("disk_write"))?;
     }
-    let mut f = std::fs::File::open(from).map_err(|e| io("file_read")(e).with(from.display()))?;
     let bad = |e: std::io::Error| io("disk_write")(e).with(to.display());
     let mut out = std::fs::File::create(to).map_err(bad)?;
     let mut sum = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = vec![0u8; 4 << 20];
+    let mut waiting = 0;
     loop {
+        // (Windows would take gigabytes of it into its memory at once, and then neither the bar nor "Stop" means anything;
+        // no more than a slow drive writes while the app is being closed)
+        if waiting >= 64 << 20 {
+            out.sync_data().map_err(bad)?;
+            waiting = 0;
+        }
         let n = f.read(&mut buf).map_err(|e| io("file_read")(e).with(from.display()))?;
+        waiting += n;
         if n == 0 {
             break;
         }
@@ -153,7 +164,7 @@ fn copy(from: &Path, to: &Path, seen: &mut dyn FnMut(u64) -> Res<()>) -> Res<Vec
 
 /// Reads a file from the drive itself, not from what Windows still remembers of it: a worn or a counterfeit drive
 /// shows here.
-fn read_back(file: &Path, seen: &mut dyn FnMut(u64) -> Res<()>) -> Res<Vec<u8>> {
+pub(crate) fn read_back(file: &Path, seen: &mut dyn FnMut(u64) -> Res<()>) -> Res<Vec<u8>> {
     use std::os::windows::fs::OpenOptionsExt;
     const NO_BUFFERING: u32 = 0x2000_0000;
     const BLOCK: usize = 4 << 20;
@@ -188,7 +199,7 @@ fn write(w: &mut Work, run: &Run) -> Res<()> {
     };
     for (f, letter) in jobs {
         let to = PathBuf::from(format!("{letter}:\\")).join(f);
-        if copy(&root.join(f), &to, &mut seen)? != read_back(&to, &mut seen)? {
+        if copy(&mut open(&root.join(f))?, &root.join(f), &to, &mut seen)? != read_back(&to, &mut seen)? {
             return Err(Fail::key("copy_broken").with(to.display()));
         }
     }
@@ -238,10 +249,10 @@ mod tests {
         // (not a whole number of sectors)
         std::fs::write(&from, (0..5_000_123u32).map(|i| (i % 251) as u8).collect::<Vec<_>>()).unwrap();
         let (to, mut n) = (dir.join(r"b\c"), 0);
-        let one = copy(&from, &to, &mut |x| { n += x; Ok(()) }).unwrap();
+        let one = copy(&mut open(&from).unwrap(), &from, &to, &mut |x| { n += x; Ok(()) }).unwrap();
         assert_eq!(one, read_back(&to, &mut |x| { n += x; Ok(()) }).unwrap());
         assert_eq!(n, 2 * 5_000_123);
-        assert!(copy(&from, &to, &mut |_| Err(Fail::Stopped)).is_err());
+        assert!(copy(&mut open(&from).unwrap(), &from, &to, &mut |_| Err(Fail::Stopped)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

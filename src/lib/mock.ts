@@ -7,6 +7,7 @@ import type { AppView, Disk, Drive, Found, JobView, Pc, Request, Settings, StepV
 import type { Backend } from "./backend";
 import { menuStateFrom } from "./traymenu";
 
+const OPENED = Date.now();
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 export const UPDATE_SCENES = ["none", "offer", "mandatory", "downloading", "ready", "installing", "failed", "updated"] as const;
@@ -118,7 +119,7 @@ export function createMock(search: string): Backend {
   const JOBS: Partial<Record<Scene, JobView>> = {
     run: { ...base, steps: steps(2), percent: 46, ms: 512_000 },
     asking: { ...base, asking: true },
-    done: { ...base, steps: steps(5), percent: 100, running: false, how: "done", ms: 1_340_000, path: "D:\\Yedekler\\Zeytin-14.wim", text: say("Zeytin-14.wim hazır: 64,2 GB. Sağlam olduğu geri okunarak denetlendi.", "Zeytin-14.wim is ready: 64.2 GB. It was read back and is sound.") },
+    done: { ...base, ...(q.get("disc") !== null ? { title: say("Hazır Windows ISO'su", "Ready-Made Windows ISO") } : {}), steps: steps(5), percent: 100, running: false, how: "done", ms: 1_340_000, path: q.get("disc") !== null ? "D:\\Yedekler\\Zeytin-14.iso" : "D:\\Yedekler\\Zeytin-14.wim", text: say(`Zeytin-14.${q.get("disc") !== null ? "iso" : "wim"} hazır: 64,2 GB. Sağlam olduğu geri okunarak denetlendi.`, `Zeytin-14.${q.get("disc") !== null ? "iso" : "wim"} is ready: 64.2 GB. It was read back and is sound.`) },
     warned: { ...base, job: "care", title: say("Sistem dosyaları", "System files"), steps: steps(5).map((s, i) => (i === 3 ? { ...s, state: "warned", note: say("3 bozuk dosya onarıldı.", "3 damaged files were repaired.") } : s)), percent: 100, running: false, how: "warned", ms: 910_000, text: say("Windows'ta bozuk dosyalar vardı, hepsi onarıldı.", "Windows had damaged files; all were repaired.") },
     failed: { ...base, steps: steps(2, "failed"), percent: 61, running: false, how: "failed", ms: 700_000, text: say("Yedek diske yazılamadı: D: diskinde yer kalmadı. Yarım kalan dosya silindi.", "The backup could not be written: drive D: is full. The unfinished file was removed.") },
     peek: { ...base, job: "peek", title: say("Yedeğin içine bakma", "Looking into a backup"), steps: [{ name: say("Yedeği açma", "Opening the backup"), state: "done", note: "" }, { name: say("Yedek açık", "The backup is open"), state: "running", note: say("İstediğiniz dosyayı kopyalayıp başka bir yere yapıştırın. Bu klasörde kaydettikleriniz yedeğe geçmez, kapatınca silinir.", "Copy the files you want to another place. Whatever you save in this folder does not go into the backup and is deleted when you close it.") }], percent: 100, ready: "C:\\WinMint_Work\\yedek", ms: 42_000 },
@@ -162,6 +163,22 @@ export function createMock(search: string): Backend {
           return found;
         case "disks":
           return disks(!!a.usb);
+        case "sticks": {
+          if (q.get("ventoy") === null) return [];
+          const way = q.get("ventoy");
+          const fit = way === "no" ? "no" : way === "first" ? "replacing" : way === "here" ? "here" : way === "gone" ? "gone" : "yes";
+          const old = way === "same" || way === "first" ? { size: 31.2 * GB, when: OPENED - 23 * 86_400_000 } : null;
+          const s = { number: 3, mark: "u3", model: "SanDisk Ultra USB 3.0", drive: { letter: "E:", label: "Ventoy", format: "exFAT", removable: true, free: (way === "no" ? 8 : 71) * GB, size: 114 * GB, windows: false } };
+          return [a.iso ? { ...s, fit, need: 34.9 * GB, old } : s];
+        }
+        case "disk_health": {
+          const h = { number: 0, model: "Micron 2450 512GB", bus: "NVMe", size: 476 * GB, letters: ["C:"], state: "good", notes: [], asleep: false, temp: 41, used: 6, hours: 3120, written: 18.4e12 };
+          const hdd = { ...h, number: 1, model: "WDC WD20EZBX", bus: "SATA", size: 1863 * GB, letters: ["D:"], temp: 34, used: null, hours: 21_400, written: null };
+          if (q.get("health") === "bad") return [{ ...h, state: "warn", used: 103, temp: 71, notes: [{ key: "worn", n: 103, state: "warn" }, { key: "errors", n: 1204, state: "warn" }] }, { ...hdd, state: "bad", notes: [{ key: "failing", n: 0, state: "bad" }, { key: "sectors", n: 16, state: "warn" }] }];
+          if (q.get("health") === "system") return [{ ...h, state: "bad", notes: [{ key: "readOnly", n: 0, state: "bad" }] }, hdd];
+          if (q.get("health") === "none") return [];
+          return [h, { ...hdd, asleep: q.get("health") === "asleep" }];
+        }
         case "guess":
           return [(a.filesOut ? 21 : 52) * GB, (a.filesOut ? 29 : 71) * GB];
         case "look_into_iso":

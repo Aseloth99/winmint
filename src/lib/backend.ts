@@ -13,6 +13,8 @@ export const COMMANDS = [
   "set_autostart",
   "pc",
   "disks",
+  "sticks",
+  "disk_health",
   "backups",
   "look_into_backup",
   "guess",
